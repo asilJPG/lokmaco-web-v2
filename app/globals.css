@@ -3065,6 +3065,9 @@ html[data-theme="dark"] .app-sidebar__mark { background: var(--accent); color: #
 .inv-bar-send { white-space: nowrap; }
 
 @media (max-width: 768px) {
+  /* На телефоне панель действий прибита к низу экрана поверх страницы —
+     оставляем под неё место, иначе она закрывает последние товары. */
+  .inv-editor { padding-bottom: 88px; }
   /* В панели на телефоне место только под кнопки; подсказка остаётся распоркой. */
   .inv-bar-hint { font-size: 0; }
   .inv-row { padding: 10px var(--space-3); gap: 6px; }

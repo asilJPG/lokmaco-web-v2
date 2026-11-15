@@ -381,7 +381,7 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
   const sendingStale = doc.status === 'sending' && Date.now() - Date.parse(doc.sending_at || '') > SENDING_STALE_MS;
 
   return (
-    <div className="grid">
+    <div className={`grid${isDraft ? ' inv-editor' : ''}`}>
       <div className="inv-head">
         {back}
         {isDraft && (
