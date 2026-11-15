@@ -147,6 +147,22 @@ export async function iikoPostXml(endpoint: string, xml: string, token: string, 
   return !/<valid>false<\/valid>/i.test(text) && !/<errorMessage>/i.test(text);
 }
 
+/** То же, но с телом ответа: в нём iiko объясняет отказ и отдаёт номер документа. */
+export async function iikoPostXmlText(
+  endpoint: string,
+  xml: string,
+  token: string,
+  creds: IikoCreds = getDefaultCreds()
+): Promise<{ status: number; text: string }> {
+  const res = await rawFetch(`${creds.server}/resto/api/${endpoint}?key=${token}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/xml' },
+    body: xml,
+  });
+  noteAuthFailure(res.status, creds);
+  return { status: res.status, text: await res.text() };
+}
+
 export type IikoAccount = { id: string; name: string; code: string; type: string };
 
 export async function getAccounts(creds: IikoCreds = getDefaultCreds()): Promise<IikoAccount[]> {

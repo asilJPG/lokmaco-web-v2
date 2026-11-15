@@ -11,7 +11,7 @@ const nowDates = tashkentStamps;
 export type DocItem = { product_id: string; product_name?: string; quantity: number; price?: number };
 
 type CreateOpts = {
-  type: 'INTERNAL_TRANSFER' | 'INVENTORY' | 'PRODUCTION_DOCUMENT' | 'INCOMING_INVOICE';
+  type: 'INTERNAL_TRANSFER' | 'PRODUCTION_DOCUMENT' | 'INCOMING_INVOICE';
   comment: string;
   storeFrom?: string;
   storeTo?: string;
@@ -39,8 +39,6 @@ export async function submitDocument(opts: CreateOpts, creds: IikoWebCreds): Pro
     if (opts.type === 'INTERNAL_TRANSFER') {
       baseBody.storageFrom = opts.storeFrom;
       baseBody.storageTo = opts.storeTo;
-    } else if (opts.type === 'INVENTORY') {
-      baseBody.storage = opts.storeId;
     } else if (opts.type === 'PRODUCTION_DOCUMENT') {
       baseBody.accountFrom = KITCHEN_PREP_STORE;
       baseBody.accountTo = KITCHEN_PREP_STORE;

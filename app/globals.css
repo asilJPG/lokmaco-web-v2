@@ -2960,3 +2960,114 @@ html[data-theme="dark"] .app-sidebar__mark { background: var(--accent); color: #
 
 
 
+
+/* ---------------- Инвентаризация склада ---------------- */
+
+.inv-new { display: flex; gap: var(--space-3); align-items: flex-end; flex-wrap: wrap; }
+.inv-new > .field { flex: 1; min-width: 180px; margin: 0; }
+.inv-new__btn { min-height: 40px; }
+
+.inv-list { display: flex; flex-direction: column; }
+.inv-list__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 12px 4px;
+  border-top: 1px solid var(--border);
+  color: inherit;
+  text-decoration: none;
+}
+.inv-list__row:first-child { border-top: none; }
+.inv-list__row:hover { background: var(--surface-muted); }
+.inv-list__main { flex: 1; min-width: 0; }
+.inv-list__title { font-weight: 600; font-size: 14px; }
+.inv-list__meta { font-size: 12px; color: var(--text-muted); margin-top: 2px; overflow-wrap: anywhere; }
+
+.inv-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.inv-sync { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.inv-sync--saved { color: var(--success); }
+.inv-sync--saving { color: var(--text-muted); }
+.inv-sync--error { color: var(--danger); }
+.inv-of { font-size: 14px; font-weight: 500; color: var(--text-muted); }
+
+.inv-fields { display: flex; gap: var(--space-3); flex-wrap: wrap; }
+.inv-fields > .field { margin: 0; }
+.inv-tools { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
+
+.inv-found {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.inv-found__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: 9px 12px;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--border);
+  font-family: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.inv-found__row:first-child { border-top: none; }
+.inv-found__row:hover { background: var(--surface-muted); }
+.inv-found__main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.inv-found__name { font-size: 13px; font-weight: 500; }
+.inv-found__meta { font-size: 11px; color: var(--text-faint); }
+.inv-found__book { font-size: 12px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.inv-found__book b { color: var(--text); }
+
+.inv-card { padding: 0; }
+.inv-card__head { padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
+.inv-rows { display: flex; flex-direction: column; }
+.inv-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 10px var(--space-4);
+  border-top: 1px solid var(--border);
+}
+.inv-row:first-child { border-top: none; }
+.inv-row--locked { background: var(--success-soft); }
+.inv-row__main { flex: 1; min-width: 0; }
+.inv-row__name { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.inv-row__meta {
+  display: flex;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.inv-row__meta b { color: var(--text); font-weight: 600; }
+.inv-diff { font-weight: 600; }
+.inv-diff--plus { color: var(--success); }
+.inv-diff--minus { color: var(--danger); }
+.inv-row__hist { margin-top: 3px; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.inv-row__hist--warn { color: var(--warning); }
+.inv-row__qty { width: 110px; flex-shrink: 0; }
+.inv-row__fact { font-size: 15px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.inv-row__fact span { font-size: 12px; font-weight: 500; color: var(--text-muted); }
+
+.inv-lock { color: var(--text-faint); font-weight: 700; flex-shrink: 0; }
+.inv-lock:not(:disabled):hover { color: var(--success); border-color: var(--success); }
+.inv-lock--on,
+.inv-lock--on:hover { background: var(--success); border-color: var(--success); color: #fff; }
+
+.inv-bar-hint { flex: 1; font-size: 12px; color: var(--text-muted); }
+.inv-bar-send { white-space: nowrap; }
+
+@media (max-width: 768px) {
+  /* В панели на телефоне место только под кнопки; подсказка остаётся распоркой. */
+  .inv-bar-hint { font-size: 0; }
+  .inv-row { padding: 10px var(--space-3); gap: 6px; }
+  .inv-row__qty { width: 92px; }
+  .inv-new__btn { width: 100%; }
+}
