@@ -57,7 +57,7 @@ export async function fetchIikoCashInvoices(
     if (supXml) {
       const parsedSup = await parseStringPromise(supXml, { explicitArray: true });
       for (const s of findSuppliers(parsedSup)) {
-        if (s.name === CASH_SUPPLIER_NAME) cashIds.add(s.id);
+        if (s.name.trim().toLowerCase() === CASH_SUPPLIER_NAME.toLowerCase()) cashIds.add(s.id);
       }
     }
     if (cashIds.size === 0) {

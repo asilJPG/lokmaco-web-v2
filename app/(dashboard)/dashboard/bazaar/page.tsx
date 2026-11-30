@@ -1,6 +1,6 @@
 import { getSession } from '@/lib/auth-session';
-import { redirect } from 'next/navigation';
-import { baseRole } from '@/lib/access';
+import { requireAccess, baseRole } from '@/lib/access';
+import { getUserPermissions } from '@/lib/user-permissions';
 import BazaarClient from './bazaar-client';
 
 export const metadata = { title: 'Сверка закупа' };
@@ -8,11 +8,10 @@ export const dynamic = 'force-dynamic';
 
 export default async function BazaarPage() {
   const session = await getSession();
-  if (!session) redirect('/');
-  const role = baseRole(session.role);
-  if (role !== 'admin' && role !== 'accountant' && role !== 'director') {
-    redirect('/dashboard');
-  }
+  const permissions = session ? await getUserPermissions(session.id) : null;
+  requireAccess(session?.role, 'bazaar', '/dashboard', permissions);
+
+  const role = baseRole(session?.role);
 
   return (
     <div className="grid">

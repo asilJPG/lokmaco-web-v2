@@ -14,6 +14,7 @@ export default async function FinancePage() {
       <h1 className="page-title">Финансы</h1>
       <p className="page-subtitle">Деньги по данным кассы: наличные, зарплаты, прибыль.</p>
       <CategoryGrid role={session?.role || ''} tiles={[
+        { href: '/dashboard/bazaar', icon: '🛒', title: 'Сверка закупа', desc: 'Сверка выдач на базар с накладными из iiko, остатки снабженца и долги' },
         { href: '/dashboard/safe', icon: '💰', title: 'Сейф', desc: 'Остаток наличных, движение по дням, расходы из сейфа' },
         { href: '/dashboard/wages', icon: '👥', title: 'Зарплаты', desc: 'Итоги за период, разбивка по дням и сотрудникам' },
         { href: '/dashboard/pnl', icon: '📈', title: 'P&L', desc: 'Прибыль и убытки по данным кассы' },

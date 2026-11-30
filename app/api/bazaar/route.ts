@@ -1,8 +1,9 @@
 import { requireSession } from '@/lib/auth-session';
 import { getCurrentFilialIds } from '@/lib/current-filial';
 import { db, schema } from '@/db/client';
-import { and, eq, inArray, sql, gte, lte, isNull } from 'drizzle-orm';
-import { baseRole } from '@/lib/access';
+import { and, eq, sql } from 'drizzle-orm';
+import { canAccess } from '@/lib/access';
+import { getUserPermissions } from '@/lib/user-permissions';
 import { computeWindows, isBazaarExpense, toTashkentDate } from '@/lib/bazaar';
 import type { InvoiceEntry } from '@/lib/bazaar';
 import { fetchIikoCashInvoices } from '@/lib/bazaar-iiko';
@@ -19,8 +20,8 @@ type Details = Record<string, unknown>;
 
 export async function GET() {
   const session = await requireSession();
-  const role = baseRole(session.role);
-  if (role !== 'admin' && role !== 'accountant' && role !== 'director') {
+  const permissions = await getUserPermissions(session.id);
+  if (!canAccess(session.role, 'bazaar', permissions)) {
     return Response.json({ error: 'Нет доступа' }, { status: 403 });
   }
 
@@ -28,12 +29,22 @@ export async function GET() {
   if (filialIds.length === 0) {
     return Response.json({ error: 'Нет филиала' }, { status: 400 });
   }
+  if (filialIds.length > 1) {
+    return Response.json({
+      multipleFilials: true,
+      error: 'Выберите конкретный филиал в меню сверху: сверка закупа ведётся отдельно по каждому заведению',
+      windows: [],
+      marks: [],
+    });
+  }
+
+  const filialId = filialIds[0];
 
   const marks = await db
     .select()
     .from(schema.botActions)
     .where(and(
-      inArray(schema.botActions.filialId, filialIds),
+      eq(schema.botActions.filialId, filialId),
       eq(schema.botActions.actionType, 'bazaar_balance'),
     ));
 
@@ -54,30 +65,41 @@ export async function GET() {
       };
     });
 
-  const allDates = activeCounts.map(c => c.date).filter(Boolean);
+  // Дедуплицируем по дате — если на одну дату несколько записей, берём последнюю
+  const byDate = new Map<string, typeof activeCounts[0]>();
+  for (const c of activeCounts) {
+    if (!c.date) continue;
+    const prev = byDate.get(c.date);
+    if (!prev || c.id > prev.id) byDate.set(c.date, c);
+  }
+  const uniqueCounts = Array.from(byDate.values());
+
+  const allDates = uniqueCounts.map(c => c.date).filter(Boolean);
   if (allDates.length < 2) {
     return Response.json({
       windows: [],
-      marks: activeCounts.sort((a, b) => b.date.localeCompare(a.date)),
+      marks: uniqueCounts.sort((a, b) => b.date.localeCompare(a.date)),
     });
   }
 
-  const minDate = allDates.sort()[0];
-  const maxDate = allDates.sort()[allDates.length - 1];
+  const sortedDates = [...allDates].sort();
+  const minDate = sortedDates[0];
+  const maxDate = sortedDates[sortedDates.length - 1];
 
   const cashRows = await db
     .select()
     .from(schema.botActions)
     .where(and(
-      inArray(schema.botActions.filialId, filialIds),
+      eq(schema.botActions.filialId, filialId),
       eq(schema.botActions.actionType, 'cash'),
+      sql`coalesce(${schema.botActions.details}->>'selected_date', to_char(${schema.botActions.createdAt} at time zone 'Asia/Tashkent', 'YYYY-MM-DD')) >= (${minDate}::date - interval '2 days')::text`,
+      sql`coalesce(${schema.botActions.details}->>'selected_date', to_char(${schema.botActions.createdAt} at time zone 'Asia/Tashkent', 'YYYY-MM-DD')) <= ${maxDate}`,
     ));
 
   const given: { date: string; amount: number; name: string }[] = [];
   for (const row of cashRows) {
     const d = (row.details || {}) as Details;
     const shiftDate = String(d.selected_date || '') || toTashkentDate(row.createdAt);
-    if (shiftDate < minDate || shiftDate > maxDate) continue;
     const expenses = Array.isArray(d.expenses) ? d.expenses : [];
     for (const e of expenses) {
       if (isBazaarExpense(String(e.name || ''))) {
@@ -89,37 +111,29 @@ export async function GET() {
   // Накладные берём напрямую из iiko (источник правды), а не из наших
   // TG-записей: отредактированную внутри iiko накладную наша база не увидит.
   const invoices: InvoiceEntry[] = [];
-  const seen = new Set<string>();
+  let iikoError: string | null = null;
   try {
-    for (const fid of filialIds) {
-      const iikoInvoices = await fetchIikoCashInvoices(fid, minDate, maxDate);
-      for (const inv of iikoInvoices) {
-        // Один iiko-сервер на несколько филиалов вернёт одни и те же документы —
-        // дедупим по id документа.
-        if (inv.docId && seen.has(inv.docId)) continue;
-        if (inv.docId) seen.add(inv.docId);
-        invoices.push({ date: inv.date, total: inv.total, document: inv.document });
-      }
+    const iikoInvoices = await fetchIikoCashInvoices(filialId, minDate, maxDate);
+    for (const inv of iikoInvoices) {
+      invoices.push({ date: inv.date, total: inv.total, document: inv.document });
     }
   } catch (e) {
-    return Response.json(
-      { error: `Не удалось получить накладные из iiko: ${e instanceof Error ? e.message : 'ошибка'}` },
-      { status: 502 },
-    );
+    iikoError = e instanceof Error ? e.message : 'Ошибка связи с iiko';
   }
 
-  const windows = computeWindows(activeCounts, given, invoices);
+  const windows = iikoError ? [] : computeWindows(uniqueCounts, given, invoices);
 
   return Response.json({
     windows,
-    marks: activeCounts.sort((a, b) => b.date.localeCompare(a.date)),
+    marks: uniqueCounts.sort((a, b) => b.date.localeCompare(a.date)),
+    iikoError,
   });
 }
 
 export async function POST(req: Request) {
   const session = await requireSession();
-  const role = baseRole(session.role);
-  if (role !== 'admin' && role !== 'accountant' && role !== 'director') {
+  const permissions = await getUserPermissions(session.id);
+  if (!canAccess(session.role, 'bazaar', permissions)) {
     return Response.json({ error: 'Нет доступа' }, { status: 403 });
   }
 

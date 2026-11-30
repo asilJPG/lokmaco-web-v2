@@ -4,7 +4,13 @@ import { useState, useEffect, useCallback } from 'react';
 import type { BazaarWindow } from '@/lib/bazaar';
 
 type Mark = { id: number; date: string; leftover: number; repaid: number; comment: string; by: string };
-type Data = { windows: BazaarWindow[]; marks: Mark[] };
+type Data = {
+  windows: BazaarWindow[];
+  marks: Mark[];
+  multipleFilials?: boolean;
+  error?: string;
+  iikoError?: string | null;
+};
 
 function fmtMoney(n: number): string {
   return n.toLocaleString('ru-RU');
@@ -93,51 +99,95 @@ export default function BazaarClient({ isAdmin }: { isAdmin: boolean }) {
     over: 'Привёз в долг',
   };
   const statusColor: Record<string, string> = {
-    ok: 'var(--green)',
-    missing: 'var(--red)',
-    over: 'var(--orange, #e67e22)',
+    ok: 'var(--success)',
+    missing: 'var(--danger)',
+    over: 'var(--warning)',
   };
+
+  const latestLeftover = data?.marks?.[0]?.leftover ?? null;
+  const latestDebt = data?.windows?.[0]?.debtAfter ?? null;
+  const missingCount = data?.windows?.filter(w => w.status === 'missing').length ?? 0;
 
   return (
     <>
+      {data?.multipleFilials && (
+        <div className="banner banner--warn">
+          ⚠️ {data.error || 'Для сверки закупа выберите конкретный филиал в меню сверху: расчёты ведутся отдельно по каждому заведению.'}
+        </div>
+      )}
+
+      {data?.iikoError && (
+        <div className="banner banner--warn">
+          ⚠️ Накладные из iiko временно недоступны: {data.iikoError}. Вы можете вносить остатки — сверка обновится при восстановлении связи с iiko.
+        </div>
+      )}
+
+      {data && data.windows.length > 0 && (
+        <div className="stat-grid" style={{ marginBottom: 12 }}>
+          <div className="stat-card">
+            <div className="stat-card__label">💰 Текущий остаток снабженца</div>
+            <div className="stat-card__value">
+              {latestLeftover !== null ? `${fmtMoney(latestLeftover)} сум` : '—'}
+            </div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-card__label">🧾 Долг снабженца</div>
+            <div className="stat-card__value" style={{ color: latestDebt && latestDebt > 0 ? 'var(--warning)' : latestDebt && latestDebt < 0 ? 'var(--success)' : 'inherit' }}>
+              {latestDebt !== null ? `${fmtMoney(latestDebt)} сум` : '0 сум'}
+            </div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-card__label">📅 Сверенных периодов</div>
+            <div className="stat-card__value">{data.windows.length}</div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-card__label">⚠️ Требуют внимания</div>
+            <div className="stat-card__value" style={{ color: missingCount > 0 ? 'var(--danger)' : 'var(--success)' }}>
+              {missingCount > 0 ? `${missingCount} не сошлось` : '0 ✓'}
+            </div>
+          </div>
+        </div>
+      )}
+
       <section className="card">
         <h2 className="card__title">Внести остаток у снабженца</h2>
-        <form onSubmit={handleSave} style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
-            Дата
+        <form onSubmit={handleSave} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, alignItems: 'end' }}>
+          <div className="field">
+            <label className="field__label">Дата</label>
             <input type="date" value={date} onChange={e => setDate(e.target.value)}
-              required className="input" style={{ width: 160 }} />
-          </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
-            Остаток (сум)
+              required className="input" />
+          </div>
+          <div className="field">
+            <label className="field__label">Остаток на руках (сум)</label>
             <input type="number" min="0" step="1" value={leftover}
               onChange={e => setLeftover(e.target.value)}
-              required className="input" style={{ width: 160 }} placeholder="0" />
-          </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
-            Погасил долг (сум)
+              required className="input" placeholder="0" />
+          </div>
+          <div className="field">
+            <label className="field__label" title="Сколько налички ушло на погашение старого долга снабженца в этот день">Погасил долг (сум)</label>
             <input type="number" min="0" step="1" value={repaid}
               onChange={e => setRepaid(e.target.value)}
-              className="input" style={{ width: 160 }} placeholder="0"
-              title="Сколько налички ушло на погашение старого долга снабженца в этот день" />
-          </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, flex: 1, minWidth: 140 }}>
-            Комментарий
+              className="input" placeholder="0" />
+          </div>
+          <div className="field" style={{ gridColumn: 'span 2' }}>
+            <label className="field__label">Комментарий</label>
             <input type="text" value={comment} onChange={e => setComment(e.target.value)}
               className="input" placeholder="необязательно" />
-          </label>
-          <button type="submit" className="btn btn--primary" disabled={saving}
-            style={{ padding: '10px 20px', fontWeight: 600 }}>
-            {saving ? 'Сохраняю…' : 'Сохранить'}
-          </button>
+          </div>
+          <div>
+            <button type="submit" className="btn btn--primary" disabled={saving || !!data?.multipleFilials}
+              style={{ width: '100%', minHeight: 42, fontWeight: 600 }}>
+              {saving ? 'Сохраняю…' : 'Сохранить отметку'}
+            </button>
+          </div>
         </form>
-        {saveMsg && <div style={{ marginTop: 8, fontSize: 13, color: 'var(--text-muted)' }}>{saveMsg}</div>}
+        {saveMsg && <div className="banner banner--info" style={{ marginTop: 12 }}>{saveMsg}</div>}
       </section>
 
       {loading && <div className="empty-state">Загрузка…</div>}
       {error && <div className="banner banner--error">{error}</div>}
 
-      {data && data.windows.length === 0 && !loading && (
+      {data && data.windows.length === 0 && !loading && !data.multipleFilials && (
         <div className="banner banner--info">
           {data.marks.length < 2
             ? 'Нужно минимум 2 отметки остатка для начала сверки.'
@@ -162,13 +212,13 @@ export default function BazaarClient({ isAdmin }: { isAdmin: boolean }) {
               {(w.inDebt > 0 || w.repaid > 0 || w.debtAfter !== 0) && (
                 <div style={{ fontSize: 12, marginTop: 4, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                   {w.inDebt > 0 && (
-                    <span style={{ color: 'var(--orange, #e67e22)' }}>в долг +{fmtMoney(w.inDebt)}</span>
+                    <span style={{ color: 'var(--warning)' }}>в долг +{fmtMoney(w.inDebt)}</span>
                   )}
                   {w.repaid > 0 && (
-                    <span style={{ color: 'var(--green)' }}>погашено −{fmtMoney(w.repaid)}</span>
+                    <span style={{ color: 'var(--success)' }}>погашено −{fmtMoney(w.repaid)}</span>
                   )}
                   <span style={{ color: 'var(--text-muted)' }}>
-                    долг снабженца: <b style={{ color: w.debtAfter > 0 ? 'var(--orange, #e67e22)' : 'var(--text)' }}>{fmtMoney(w.debtAfter)}</b>
+                    долг снабженца: <b style={{ color: w.debtAfter > 0 ? 'var(--warning)' : 'var(--text)' }}>{fmtMoney(w.debtAfter)}</b>
                   </span>
                 </div>
               )}
@@ -191,7 +241,7 @@ export default function BazaarClient({ isAdmin }: { isAdmin: boolean }) {
                 )}
               </div>
               {w.suspicious && (
-                <div style={{ fontSize: 12, color: 'var(--red)', marginTop: 2 }}>
+                <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 2 }}>
                   ⚠ Остаток больше, чем было денег
                 </div>
               )}
@@ -217,7 +267,7 @@ export default function BazaarClient({ isAdmin }: { isAdmin: boolean }) {
                   <div className="stat-card__value" style={{ fontSize: 16 }}>−{fmtMoney(w.leftover)}</div>
                   <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>осталось у снабженца</div>
                 </div>
-                <div className="stat-card" style={{ padding: 12, background: 'var(--surface-2, rgba(0,0,0,0.03))' }}>
+                <div className="stat-card" style={{ padding: 12, background: 'var(--surface-muted)' }}>
                   <div className="stat-card__label" style={{ fontSize: 11 }}>Потрачено на закуп</div>
                   <div className="stat-card__value" style={{ fontSize: 16, fontWeight: 700 }}>{fmtMoney(w.spent)}</div>
                   <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>было + выдали − осталось</div>
@@ -225,7 +275,7 @@ export default function BazaarClient({ isAdmin }: { isAdmin: boolean }) {
                 {w.repaid > 0 && (
                   <div className="stat-card" style={{ padding: 12 }}>
                     <div className="stat-card__label" style={{ fontSize: 11 }}>Погашено долга</div>
-                    <div className="stat-card__value" style={{ fontSize: 16, color: 'var(--green)' }}>{fmtMoney(w.repaid)}</div>
+                    <div className="stat-card__value" style={{ fontSize: 16, color: 'var(--success)' }}>{fmtMoney(w.repaid)}</div>
                     <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>деньгами в этот период</div>
                   </div>
                 )}
@@ -234,16 +284,16 @@ export default function BazaarClient({ isAdmin }: { isAdmin: boolean }) {
               <div style={{
                 display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap',
                 padding: '10px 12px', marginBottom: 12, borderRadius: 8,
-                background: 'var(--surface-2, rgba(0,0,0,0.03))',
+                background: 'var(--surface-muted)',
               }}>
                 <div style={{ fontSize: 13 }}>
-                  {w.inDebt > 0 && <span style={{ color: 'var(--orange, #e67e22)' }}>Привёз в долг на {fmtMoney(w.inDebt)}. </span>}
-                  {w.shortfall > 0 && <span style={{ color: 'var(--red)' }}>Не хватает накладных на {fmtMoney(w.shortfall)}. </span>}
-                  {w.inDebt === 0 && w.shortfall === 0 && <span style={{ color: 'var(--green)' }}>Накладные сошлись с потраченным. </span>}
+                  {w.inDebt > 0 && <span style={{ color: 'var(--warning)' }}>Привёз в долг на {fmtMoney(w.inDebt)}. </span>}
+                  {w.shortfall > 0 && <span style={{ color: 'var(--danger)' }}>Не хватает накладных на {fmtMoney(w.shortfall)}. </span>}
+                  {w.inDebt === 0 && w.shortfall === 0 && <span style={{ color: 'var(--success)' }}>Накладные сошлись с потраченным. </span>}
                 </div>
                 <div style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
                   Долг снабженца:{' '}
-                  <b style={{ color: w.debtAfter > 0 ? 'var(--orange, #e67e22)' : w.debtAfter < 0 ? 'var(--green)' : 'var(--text)' }}>
+                  <b style={{ color: w.debtAfter > 0 ? 'var(--warning)' : w.debtAfter < 0 ? 'var(--success)' : 'var(--text)' }}>
                     {fmtMoney(w.debtAfter)}
                   </b>
                 </div>
@@ -325,7 +375,7 @@ export default function BazaarClient({ isAdmin }: { isAdmin: boolean }) {
                   <td style={{ padding: '8px 0', textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
                     {fmtMoney(m.leftover)}
                   </td>
-                  <td style={{ padding: '8px 0', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: m.repaid ? 'var(--green)' : 'var(--text-muted)' }}>
+                  <td style={{ padding: '8px 0', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: m.repaid ? 'var(--success)' : 'var(--text-muted)' }}>
                     {m.repaid ? fmtMoney(m.repaid) : '—'}
                   </td>
                   <td style={{ padding: '8px 0', color: 'var(--text-muted)' }}>{m.by}</td>
@@ -333,7 +383,7 @@ export default function BazaarClient({ isAdmin }: { isAdmin: boolean }) {
                   {isAdmin && (
                     <td style={{ padding: '8px 0', textAlign: 'right' }}>
                       <button onClick={() => handleDelete(m.id)}
-                        className="btn btn--sm" style={{ color: 'var(--red)', fontSize: 12 }}>
+                        className="btn btn--sm" style={{ color: 'var(--danger)', fontSize: 12 }}>
                         Удалить
                       </button>
                     </td>
