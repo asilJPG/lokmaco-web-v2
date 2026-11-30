@@ -1,17 +1,36 @@
 'use client';
 
-import { useState, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import { useEffect, useState, useRef } from 'react';
 import { startAuthentication } from '@simplewebauthn/browser';
 
 export default function LoginPage() {
-  const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [pkLoading, setPkLoading] = useState(false);
+  // Вход прошёл, идёт загрузка кабинета: форма остаётся заблокированной.
+  const [entering, setEntering] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
+
+  // Страница из кэша «назад» приходит с заблокированной формой.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        setLoading(false);
+        setPkLoading(false);
+        setEntering(false);
+      }
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
+
+  // Полная загрузка, а не router.push: форма не должна оживать, пока грузится кабинет.
+  function enter() {
+    setEntering(true);
+    window.location.assign('/dashboard');
+  }
 
   function triggerError(msg: string) {
     setError(msg);
@@ -25,6 +44,7 @@ export default function LoginPage() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading || pkLoading || entering) return;
     const trimmed = code.trim();
     if (!trimmed) {
       triggerError('Введите пароль');
@@ -47,17 +67,17 @@ export default function LoginPage() {
       if (!res.ok) {
         triggerError(data.error || 'Неверный пароль');
       } else {
-        router.push('/dashboard');
-        router.refresh();
+        enter();
+        return;
       }
     } catch {
       triggerError('Ошибка сети. Проверьте подключение');
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   }
 
   async function loginPasskey() {
+    if (loading || pkLoading || entering) return;
     setPkLoading(true);
     setError(null);
     try {
@@ -72,13 +92,12 @@ export default function LoginPage() {
       });
       const data = await verifyRes.json();
       if (!verifyRes.ok || !data.verified) throw new Error(data.error || 'Не удалось войти');
-      router.push('/dashboard');
-      router.refresh();
+      enter();
+      return;
     } catch (e) {
       triggerError(e instanceof Error ? e.message : 'Ошибка входа по Face ID / Touch ID');
-    } finally {
-      setPkLoading(false);
     }
+    setPkLoading(false);
   }
 
   return (
@@ -87,8 +106,8 @@ export default function LoginPage() {
         <h1 style={{ fontSize: 22, marginBottom: 4 }}>Lokmaco</h1>
         <p className="page-subtitle" style={{ marginBottom: 20 }}>Войди в систему</p>
 
-        <button type="button" className="btn" onClick={loginPasskey} disabled={pkLoading || loading} style={{ width: '100%', marginBottom: 16, padding: '12px' }}>
-          🔐 {pkLoading ? 'Подтвердите на устройстве…' : 'Войти через Face ID / Touch ID'}
+        <button type="button" className="btn" onClick={loginPasskey} disabled={pkLoading || loading || entering} style={{ width: '100%', marginBottom: 16, padding: '12px' }}>
+          🔐 {pkLoading && !entering ? 'Подтвердите на устройстве…' : 'Войти через Face ID / Touch ID'}
         </button>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '12px 0 16px', color: 'var(--text-faint)', fontSize: 12 }}>
@@ -104,6 +123,7 @@ export default function LoginPage() {
               autoFocus
               type="password"
               autoComplete="current-password"
+              enterKeyHint="go"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
@@ -130,8 +150,8 @@ export default function LoginPage() {
               {error}
             </div>
           )}
-          <button type="submit" disabled={loading} className="btn btn--primary" style={{ width: '100%', marginTop: 16 }}>
-            {loading ? 'Проверка…' : 'Войти'}
+          <button type="submit" disabled={loading || pkLoading || entering} className="btn btn--primary" style={{ width: '100%', marginTop: 16 }}>
+            {entering ? 'Вхожу…' : loading ? 'Проверка…' : 'Войти'}
           </button>
         </form>
       </div>
