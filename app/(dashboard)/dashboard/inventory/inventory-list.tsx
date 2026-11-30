@@ -104,7 +104,8 @@ export function InventoryList({ ownStoreId }: { ownStoreId: string }) {
 
       // В старой форме пустое поле и ноль не различались: ноль переносим как
       // «не посчитано», чтобы в iiko не ушло обнуление непосчитанного товара.
-      const ops = d.items.flatMap((it) => [
+      // Новые строки встают наверх, поэтому шлём с конца — порядок как в старом списке.
+      const ops = d.items.slice().reverse().flatMap((it) => [
         { op: 'add', product_id: it.product_id, product_name: it.product_name, unit: it.unit },
         ...(it.quantity > 0 ? [{ op: 'qty', product_id: it.product_id, quantity: it.quantity }] : []),
       ]);

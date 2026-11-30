@@ -108,14 +108,21 @@ export function parseOps(raw: unknown): InvOp[] {
  */
 export function applyOps(items: InvItem[], ops: InvOp[], who: string, nowIso: string): InvItem[] {
   // Копируем только тронутые строки: в браузере по ссылке на строку решается,
-  // перерисовывать ли её, а строк бывает под тысячу.
+  // перерисовывать ли её, а строк бывает под тысячу. Тронутые помним по
+  // product_id, а не по позиции — новые строки встают в начало и сдвигают всех.
   const list = items.slice();
-  const index = new Map(list.map((it, i) => [it.product_id, i]));
-  const own = new Set<number>();
+  const index = new Map<string, number>();
+  const reindex = () => {
+    index.clear();
+    list.forEach((it, i) => index.set(it.product_id, i));
+  };
+  reindex();
+  const own = new Set<string>();
   const edit = (i: number): InvItem => {
-    if (!own.has(i)) {
-      list[i] = { ...list[i], history: [...(list[i].history || [])] };
-      own.add(i);
+    const cur = list[i];
+    if (!own.has(cur.product_id)) {
+      list[i] = { ...cur, history: [...(cur.history || [])] };
+      own.add(cur.product_id);
     }
     return list[i];
   };
@@ -124,9 +131,11 @@ export function applyOps(items: InvItem[], ops: InvOp[], who: string, nowIso: st
     const i = index.get(op.product_id);
     if (op.op === 'add') {
       if (i !== undefined || list.length >= MAX_ITEMS) continue;
-      index.set(op.product_id, list.length);
-      own.add(list.length);
-      list.push({ product_id: op.product_id, product_name: op.product_name, unit: op.unit, quantity: null, locked: false, history: [] });
+      // Новый товар — наверх, под поле поиска: иначе после каждого добавления
+      // приходится листать вниз к новой строке и обратно вверх к поиску.
+      list.unshift({ product_id: op.product_id, product_name: op.product_name, unit: op.unit, quantity: null, locked: false, history: [] });
+      own.add(op.product_id);
+      reindex();
       continue;
     }
     if (i === undefined) continue;
@@ -145,9 +154,8 @@ export function applyOps(items: InvItem[], ops: InvOp[], who: string, nowIso: st
     } else if (op.op === 'remove') {
       if (cur.locked) continue;
       list.splice(i, 1);
-      index.clear();
-      own.clear();
-      list.forEach((x, j) => index.set(x.product_id, j));
+      own.delete(op.product_id);
+      reindex();
     }
   }
   return list;

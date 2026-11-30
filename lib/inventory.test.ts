@@ -28,6 +28,22 @@ describe('applyOps', () => {
     expect(out[0].quantity).toBeNull();
   });
 
+  test('новый товар встаёт наверх, правки соседних строк не ломаются', () => {
+    const add = (id: string) => ({ op: 'add' as const, product_id: id, product_name: `Товар ${id}`, unit: 'кг' });
+    const out = applyOps([item('a'), item('b')], [add('c'), { op: 'qty', product_id: 'b', quantity: 5 }, add('d'), { op: 'lock', product_id: 'a', quantity: 2 }], 'Али', T1);
+    expect(out.map((i) => i.product_id)).toEqual(['d', 'c', 'a', 'b']);
+    expect(out.find((i) => i.product_id === 'b')?.quantity).toBe(5);
+    expect(out.find((i) => i.product_id === 'a')).toMatchObject({ quantity: 2, locked: true });
+  });
+
+  test('только что добавленную строку можно сразу править в той же пачке', () => {
+    const out = applyOps([item('a')], [
+      { op: 'add', product_id: 'n', product_name: 'Новый', unit: 'шт' },
+      { op: 'qty', product_id: 'n', quantity: 3 },
+    ], 'Али', T1);
+    expect(out[0]).toMatchObject({ product_id: 'n', quantity: 3 });
+  });
+
   test('фиксация пишет историю, зафиксированную строку не изменить и не удалить', () => {
     let items = applyOps([item('a')], [{ op: 'lock', product_id: 'a', quantity: 44 }], 'Али', T1);
     expect(items[0]).toMatchObject({ quantity: 44, locked: true, history: [{ qty: 44, at: T1, by: 'Али' }] });

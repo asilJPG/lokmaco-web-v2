@@ -232,8 +232,10 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
     const el = document.getElementById(`inv-qty-${pid}`) as HTMLInputElement | null;
     if (!el) return;
     focusRowRef.current = null;
-    el.scrollIntoView({ block: 'center' });
-    el.focus();
+    // Строка стоит сразу под поиском, поэтому страницу не двигаем: только если
+    // строка где-то далеко (товар уже был в списке), подтягиваем её в видимость.
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'nearest' });
     el.select();
   }, [items, filter]);
 
@@ -273,7 +275,9 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
       return;
     }
     if (!confirm(`Добавить в список ${fresh.length} товаров, которые числятся на складе? Количество останется пустым — его нужно посчитать.`)) return;
-    apply(fresh.map((p) => ({ op: 'add' as const, product_id: p.id, product_name: p.name, unit: p.mainUnit || 'шт' })), 0);
+    // Каждое добавление встаёт наверх, поэтому шлём в обратном порядке —
+    // в списке всё получится по алфавиту.
+    apply(fresh.reverse().map((p) => ({ op: 'add' as const, product_id: p.id, product_name: p.name, unit: p.mainUnit || 'шт' })), 0);
   }
 
   const bookOf = useCallback((pid: string): number | null => {
