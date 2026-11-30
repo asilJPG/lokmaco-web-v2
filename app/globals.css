@@ -3035,6 +3035,11 @@ html[data-theme="dark"] .app-sidebar__mark { background: var(--accent); color: #
 }
 .inv-row:first-child { border-top: none; }
 .inv-row--locked { background: var(--success-soft); }
+.inv-row--flash { animation: inv-flash 2.2s ease-out; }
+@keyframes inv-flash {
+  0%, 35% { background: rgba(255, 196, 0, 0.35); box-shadow: inset 3px 0 0 #f5a300; }
+  100% { background: transparent; box-shadow: inset 3px 0 0 transparent; }
+}
 .inv-row__main { flex: 1; min-width: 0; }
 .inv-row__name { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 .inv-row__meta {

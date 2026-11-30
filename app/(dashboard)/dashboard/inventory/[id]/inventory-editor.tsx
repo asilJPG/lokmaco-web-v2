@@ -45,6 +45,8 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
   const [filter, setFilter] = useState<Filter>('all');
   const searchRef = useRef<HTMLInputElement>(null);
   const focusRowRef = useRef<string | null>(null);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Несохранённые операции. Копия лежит в localStorage: на складе в подвале
   // связь рвётся, и закрытая вкладка не должна стирать посчитанное.
@@ -261,6 +263,11 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
     setQuery('');
     setFilter('all');
     focusRowRef.current = p.id;
+    // Подсветка строки: видно, что товар уже был и куда ушёл курсор.
+    setFlashId(null);
+    requestAnimationFrame(() => setFlashId(p.id));
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlashId(null), 2200);
     if (inList.has(p.id)) setItems((prev) => prev.slice());
     else apply([{ op: 'add', product_id: p.id, product_name: p.name, unit: p.mainUnit || 'шт' }], 100);
   }
@@ -560,6 +567,7 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
                 item={it}
                 book={isDraft ? bookOf(it.product_id) : it.book ?? null}
                 readOnly={!isDraft}
+                flash={flashId === it.product_id}
                 onQty={onQty}
                 onLock={onLock}
                 onUnlock={onUnlock}
@@ -595,11 +603,12 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
 }
 
 const Row = memo(function Row({
-  item, book, readOnly, onQty, onLock, onUnlock, onRemove,
+  item, book, readOnly, flash, onQty, onLock, onUnlock, onRemove,
 }: {
   item: InvItem;
   book: number | null;
   readOnly: boolean;
+  flash: boolean;
   onQty: (pid: string, raw: string) => void;
   onLock: (pid: string, quantity: number, backToSearch: boolean) => void;
   onUnlock: (pid: string) => void;
@@ -610,7 +619,7 @@ const Row = memo(function Row({
   const last = history[history.length - 1];
 
   return (
-    <div className={`inv-row${locked ? ' inv-row--locked' : ''}`}>
+    <div className={`inv-row${locked ? ' inv-row--locked' : ''}${flash ? ' inv-row--flash' : ''}`}>
       <div className="inv-row__main">
         <div className="inv-row__name">{item.product_name}</div>
         <div className="inv-row__meta">
