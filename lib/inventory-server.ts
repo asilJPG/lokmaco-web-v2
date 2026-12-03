@@ -1,6 +1,8 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { db, schema } from '@/db/client';
 import { requireSession } from '@/lib/auth-session';
+import { canAccess } from '@/lib/access';
+import { getUserPermissions } from '@/lib/user-permissions';
 import { getCurrentFilialIds } from '@/lib/current-filial';
 import { resolveIikoCreds } from '@/lib/filial-iiko';
 import { withIikoSession, iikoGet, iikoPostXmlText } from '@/lib/iiko';
@@ -25,6 +27,8 @@ export type InvActor = {
   /** Роль привязана к складу (`bar:<storeId>`) — чужие склады не видит. */
   ownStoreId: string | null;
   canManageAll: boolean;
+  /** Право «Остатки»: без него пересчёт идёт вслепую. */
+  canSeeBalances: boolean;
   filialIds: number[];
 };
 
@@ -37,7 +41,8 @@ export async function getInvActor(): Promise<InvActor | Response> {
   const filialIds = await getCurrentFilialIds();
   if (filialIds.length === 0) return Response.json({ error: 'Нет филиала' }, { status: 400 });
   const canManageAll = MANAGER_ROLES.includes(baseRole);
-  return { name: session.name, tgId: session.tgId, ownStoreId: canManageAll ? null : storeId || null, canManageAll, filialIds };
+  const canSeeBalances = canAccess(session.role, 'balances', await getUserPermissions(session.id));
+  return { name: session.name, tgId: session.tgId, ownStoreId: canManageAll ? null : storeId || null, canManageAll, canSeeBalances, filialIds };
 }
 
 export function canSeeStore(actor: InvActor, storeId: string): boolean {
@@ -85,10 +90,10 @@ export function parseInvId(raw: string): number | null {
 /**
  * Складовщик считает вслепую: учётного остатка и разницы он не видит ни на сайте,
  * ни в ответах API — иначе пересчёт превращается в «подгонку под остаток».
- * Видят их только те, кто управляет всеми складами.
+ * Видят их те, у кого есть право «Остатки» (снимается галочкой в «Права»).
  */
 export function docJson(row: InvRow, d: InvDetails, actor?: InvActor) {
-  const blind = !!actor && !actor.canManageAll;
+  const blind = !!actor && !actor.canSeeBalances;
   const items = blind ? d.items.map((it) => ({ ...it, book: null })) : d.items;
   return { id: row.id, document_number: row.documentNumber, created_at: row.createdAt.toISOString(), ...d, items, blind };
 }

@@ -97,10 +97,6 @@ export function canAccess(
   section: Section,
   permissions?: (string | Section)[] | null
 ): boolean {
-  // Складовщик — роль, привязанная к складу (`bar:<storeId>`). Остатков склада
-  // он не видит вообще: иначе перемещения и пересчёты делаются «по остатку».
-  if (section === 'balances' && (role || '').includes(':')) return false;
-
   // Если для пользователя настроены индивидуальные права (галочки):
   if (Array.isArray(permissions)) {
     if (section === 'home' || section === 'profile') return true;
