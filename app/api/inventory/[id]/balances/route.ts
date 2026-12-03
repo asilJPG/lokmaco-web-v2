@@ -11,6 +11,8 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   const actor = await getInvActor();
   if (actor instanceof Response) return actor;
+  // Складовщику остатки не отдаём вообще — пересчёт вслепую.
+  if (!actor.canManageAll) return Response.json({ items: [], blind: true });
   const id = parseInvId(params.id);
   if (!id) return Response.json({ error: 'Инвентаризация не найдена' }, { status: 404 });
 

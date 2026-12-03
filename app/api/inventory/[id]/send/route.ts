@@ -31,14 +31,14 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     const d = detailsOf(row);
     if (!visibleTo(actor, d)) return Response.json({ error: 'Инвентаризация не найдена' }, { status: 404 });
     if (d.status === 'sent') {
-      return Response.json({ error: 'Уже проведена', doc: docJson(row, d) }, { status: 409 });
+      return Response.json({ error: 'Уже проведена', doc: docJson(row, d, actor) }, { status: 409 });
     }
     if (d.status === 'sending') {
       const age = Date.now() - Date.parse(d.sending_at || '');
       // Свежая отправка ещё идёт. Старая — исход неизвестен (iiko не ответил):
       // повтор только осознанно, после проверки документа в самом iiko.
       if (!(age > SENDING_STALE_MS && b.force === true)) {
-        return Response.json({ error: 'Документ уже отправляется', doc: docJson(row, d) }, { status: 409 });
+        return Response.json({ error: 'Документ уже отправляется', doc: docJson(row, d, actor) }, { status: 409 });
       }
     }
     const counted = d.items.filter((it) => it.quantity !== null);
@@ -65,13 +65,13 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     // чтобы повтор не случился сам собой.
     const failed: InvDetails = { ...details, last_error: `iiko не ответил: ${e instanceof Error ? e.message : 'сбой сети'}` };
     await db.update(schema.botActions).set({ details: failed }).where(eq(schema.botActions.id, row.id));
-    return Response.json({ error: failed.last_error, doc: docJson(row, failed) }, { status: 504 });
+    return Response.json({ error: failed.last_error, doc: docJson(row, failed, actor) }, { status: 504 });
   }
 
   if (!result.valid) {
     const back: InvDetails = { ...details, status: 'draft', sending_at: null, last_error: result.error };
     await db.update(schema.botActions).set({ details: back }).where(eq(schema.botActions.id, row.id));
-    return Response.json({ error: result.error || 'iiko отклонил документ', doc: docJson(row, back) }, { status: 502 });
+    return Response.json({ error: result.error || 'iiko отклонил документ', doc: docJson(row, back, actor) }, { status: 502 });
   }
 
   const now = new Date().toISOString();
@@ -97,5 +97,5 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     // нажмут ещё раз. Черновик останется «отправляется» и сам не уйдёт.
     console.error('[inventory] документ в iiko создан, но запись не обновлена', documentNumber, e);
   }
-  return Response.json({ success: true, documentNumber, doc: docJson({ ...row, actionType: SENT_TYPE, documentNumber }, sent) });
+  return Response.json({ success: true, documentNumber, doc: docJson({ ...row, actionType: SENT_TYPE, documentNumber }, sent, actor) });
 }

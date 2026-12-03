@@ -18,7 +18,7 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
   if (!row) return NOT_FOUND();
   const d = detailsOf(row);
   if (!visibleTo(actor, d)) return NOT_FOUND();
-  return Response.json({ doc: docJson(row, d) });
+  return Response.json({ doc: docJson(row, d, actor) });
 }
 
 /**
@@ -45,7 +45,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     const d = detailsOf(row);
     if (!visibleTo(actor, d)) return NOT_FOUND();
     if (d.status !== 'draft') {
-      return Response.json({ error: 'Инвентаризация уже проведена — менять нельзя', doc: docJson(row, d) }, { status: 409 });
+      return Response.json({ error: 'Инвентаризация уже проведена — менять нельзя', doc: docJson(row, d, actor) }, { status: 409 });
     }
 
     const now = new Date().toISOString();
@@ -58,7 +58,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       updated_by: actor.name,
     };
     await tx.update(schema.botActions).set({ details: next }).where(eq(schema.botActions.id, row.id));
-    return Response.json({ doc: docJson(row, next) });
+    return Response.json({ doc: docJson(row, next, actor) });
   });
 }
 

@@ -82,8 +82,15 @@ export function parseInvId(raw: string): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-export function docJson(row: InvRow, d: InvDetails) {
-  return { id: row.id, document_number: row.documentNumber, created_at: row.createdAt.toISOString(), ...d };
+/**
+ * Складовщик считает вслепую: учётного остатка и разницы он не видит ни на сайте,
+ * ни в ответах API — иначе пересчёт превращается в «подгонку под остаток».
+ * Видят их только те, кто управляет всеми складами.
+ */
+export function docJson(row: InvRow, d: InvDetails, actor?: InvActor) {
+  const blind = !!actor && !actor.canManageAll;
+  const items = blind ? d.items.map((it) => ({ ...it, book: null })) : d.items;
+  return { id: row.id, document_number: row.documentNumber, created_at: row.createdAt.toISOString(), ...d, items, blind };
 }
 
 export function rowFilter(actor: InvActor, id?: number) {

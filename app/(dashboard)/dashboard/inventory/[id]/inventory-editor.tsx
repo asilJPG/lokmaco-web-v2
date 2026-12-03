@@ -6,7 +6,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyOps, normQty, summarize, type InvDetails, type InvItem, type InvOp } from '@/lib/inventory';
 import { fmtDay, fmtDiff, fmtQty, fmtWhen, todayTashkent } from '../format';
 
-type Doc = InvDetails & { id: number; document_number: string | null; created_at: string };
+type Doc = InvDetails & { id: number; document_number: string | null; created_at: string; blind?: boolean };
 type Product = { id: string; name: string; num: string; mainUnit: string };
 type Sync = 'saved' | 'saving' | 'error';
 type Filter = 'all' | 'todo' | 'diff';
@@ -287,6 +287,9 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
     apply(fresh.reverse().map((p) => ({ op: 'add' as const, product_id: p.id, product_name: p.name, unit: p.mainUnit || 'шт' })), 0);
   }
 
+  // Складовщик считает вслепую: сервер не отдаёт ему ни остатки, ни разницу.
+  const blind = !!doc?.blind;
+
   const bookOf = useCallback((pid: string): number | null => {
     if (!balances) return null;
     return balances.get(pid) ?? 0;
@@ -490,14 +493,14 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
           <div className="stat-card__label">Зафиксировано</div>
           <div className="stat-card__value">{stats.locked}</div>
         </div>
-        <div className="stat-card">
+        {!blind && <div className="stat-card">
           <div className="stat-card__label">Излишек / недостача, поз.</div>
           <div className="stat-card__value">
             <span style={{ color: 'var(--success)' }}>{stats.surplus}</span>
             <span className="inv-of"> / </span>
             <span style={{ color: 'var(--danger)' }}>{stats.shortage}</span>
           </div>
-        </div>
+        </div>}
       </div>
 
       {isDraft && (
@@ -522,9 +525,11 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
                         <span className="inv-found__name">{p.name}</span>
                         <span className="inv-found__meta">{p.num || '—'} · {p.mainUnit}{inList.has(p.id) ? ' · уже в списке' : ''}</span>
                       </span>
-                      <span className="inv-found__book">
-                        {book === null ? '…' : <>остаток <b>{fmtQty(book)}</b> {p.mainUnit}</>}
-                      </span>
+                      {!blind && (
+                        <span className="inv-found__book">
+                          {book === null ? '…' : <>остаток <b>{fmtQty(book)}</b> {p.mainUnit}</>}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -532,16 +537,16 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
             )}
             {query.trim() && found.length === 0 && <div className="field__hint">Ничего не найдено</div>}
           </div>
-          <div className="inv-tools">
+          {!blind && <div className="inv-tools">
             <button type="button" className="btn btn--sm btn--soft" onClick={fillFromBalances} disabled={!balances || products.length === 0}>
               Добавить всё, что числится на складе
             </button>
             <button type="button" className="btn btn--sm btn--ghost" onClick={() => void loadBalances(docDate)}>
               ↻ Обновить остатки
             </button>
-          </div>
+          </div>}
           {productError && products.length === 0 && <div className="banner banner--warn" style={{ marginTop: 8 }}>Справочник товаров iiko не загрузился: {productError}. Обнови страницу.</div>}
-          {balanceError && <div className="banner banner--warn" style={{ marginTop: 8 }}>Остатки iiko не загрузились: {balanceError}. Считать можно, разница появится после загрузки.</div>}
+          {!blind && balanceError && <div className="banner banner--warn" style={{ marginTop: 8 }}>Остатки iiko не загрузились: {balanceError}. Считать можно, разница появится после загрузки.</div>}
         </section>
       )}
 
@@ -552,7 +557,7 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
             {isDraft && (
               <button type="button" role="tab" aria-selected={filter === 'todo'} className="segmented__item" onClick={() => setFilter('todo')}>Не посчитано {stats.total - stats.counted}</button>
             )}
-            <button type="button" role="tab" aria-selected={filter === 'diff'} className="segmented__item" onClick={() => setFilter('diff')}>С разницей {stats.surplus + stats.shortage}</button>
+            {!blind && <button type="button" role="tab" aria-selected={filter === 'diff'} className="segmented__item" onClick={() => setFilter('diff')}>С разницей {stats.surplus + stats.shortage}</button>}
           </div>
         </div>
         {visible.length === 0 ? (
@@ -567,6 +572,7 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
                 item={it}
                 book={isDraft ? bookOf(it.product_id) : it.book ?? null}
                 readOnly={!isDraft}
+                blind={blind}
                 flash={flashId === it.product_id}
                 onQty={onQty}
                 onLock={onLock}
@@ -603,11 +609,12 @@ export function InventoryEditor({ id, me }: { id: number; me: string }) {
 }
 
 const Row = memo(function Row({
-  item, book, readOnly, flash, onQty, onLock, onUnlock, onRemove,
+  item, book, readOnly, blind, flash, onQty, onLock, onUnlock, onRemove,
 }: {
   item: InvItem;
   book: number | null;
   readOnly: boolean;
+  blind: boolean;
   flash: boolean;
   onQty: (pid: string, raw: string) => void;
   onLock: (pid: string, quantity: number, backToSearch: boolean) => void;
@@ -623,8 +630,8 @@ const Row = memo(function Row({
       <div className="inv-row__main">
         <div className="inv-row__name">{item.product_name}</div>
         <div className="inv-row__meta">
-          <span>Остаток: {book === null ? '—' : <b>{fmtQty(book)}</b>} {item.unit}</span>
-          {diff !== null && (
+          {!blind && <span>Остаток: {book === null ? '—' : <b>{fmtQty(book)}</b>} {item.unit}</span>}
+          {!blind && diff !== null && (
             <span className={`inv-diff ${diff > 0 ? 'inv-diff--plus' : diff < 0 ? 'inv-diff--minus' : ''}`}>
               {diff === 0 ? 'сходится' : `разница ${fmtDiff(diff)}`}
             </span>
