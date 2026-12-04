@@ -4,14 +4,15 @@ import { useCallback, useEffect, useState } from 'react';
 
 type Row = {
   product_id: string; name: string; unit: string;
-  arrived: number; moved: number; left: number; balance: number | null;
-  status: 'not_moved' | 'partial' | 'ok' | 'over';
+  arrived: number; moved: number; pending: number; left: number; balance: number | null;
+  status: 'not_moved' | 'partial' | 'waiting' | 'ok' | 'over';
   to: Record<string, number>;
 };
+type Pending = { id: string; created_at: string; creator: string; to: string; items: number; status: string; hours: number };
 type Report = {
   store: { name: string }; from: string; to: string;
   invoices: { id: string; number: string; date: string; items: number; sum: number }[];
-  transfers: number; transfersOk: boolean; rows: Row[]; movedWithoutArrival: Row[]; warnings: string[];
+  transfers: number; pendingTransfers: Pending[]; rows: Row[]; movedWithoutArrival: Row[]; warnings: string[];
 };
 
 const iso = (offset: number) => new Date(Date.now() + 5 * 3600_000 + offset * 86400_000).toISOString().slice(0, 10);
@@ -19,6 +20,7 @@ const fmt = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 3 
 const LABEL: Record<Row['status'], { text: string; color: string }> = {
   not_moved: { text: 'не перемещено', color: 'var(--danger)' },
   partial: { text: 'частично', color: '#b45309' },
+  waiting: { text: 'создано, ждёт подтверждения', color: '#2563eb' },
   over: { text: 'больше прихода', color: '#b45309' },
   ok: { text: 'ок', color: 'var(--success)' },
 };
@@ -49,8 +51,8 @@ export function ControlClient() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const rows = data ? (onlyBad && data.transfersOk ? data.rows.filter((r) => r.status !== 'ok') : data.rows) : [];
-  const bad = data && data.transfersOk ? data.rows.filter((r) => r.status === 'not_moved' || r.status === 'partial').length : 0;
+  const rows = data ? (onlyBad ? data.rows.filter((r) => r.status !== 'ok') : data.rows) : [];
+  const bad = data ? data.rows.filter((r) => r.status === 'not_moved' || r.status === 'partial').length : 0;
 
   return (
     <div className="grid">
@@ -82,6 +84,24 @@ export function ControlClient() {
               <div className="stat-card__value" style={{ color: bad ? 'var(--danger)' : 'var(--success)' }}>{bad}</div></div>
           </div>
 
+          {data.pendingTransfers.length > 0 && (
+            <section className="card" style={{ padding: 16, overflowX: 'auto', borderLeft: '3px solid #2563eb' }}>
+              <div className="card__title"><span className="card__title-text">Созданы, но получатель ещё не принял</span></div>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+                <thead><tr style={{ textAlign: 'left' }}><th>Создано</th><th>Кто</th><th>Куда</th><th>Позиций</th><th>Ждёт</th></tr></thead>
+                <tbody>
+                  {data.pendingTransfers.map((p) => (
+                    <tr key={p.id} style={{ borderTop: '1px solid var(--border)' }}>
+                      <td style={{ padding: '6px 8px 6px 0' }}>{new Date(p.created_at).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
+                      <td>{p.creator}</td><td>{p.to}</td><td>{p.items}</td>
+                      <td style={{ color: p.hours >= 12 ? 'var(--danger)' : '#2563eb', fontWeight: 600 }}>{p.hours} ч</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+
           <section className="card" style={{ padding: 16, overflowX: 'auto' }}>
             <div className="card__title"><span className="card__title-text">Пришло и не ушло дальше</span></div>
             {rows.length === 0 ? (
@@ -89,7 +109,7 @@ export function ControlClient() {
             ) : (
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
                 <thead><tr style={{ textAlign: 'left' }}>
-                  <th>Товар</th><th>Пришло</th><th>Ушло</th><th>Не ушло</th><th>Остаток сейчас</th><th>Куда ушло</th><th>Статус</th>
+                  <th>Товар</th><th>Пришло</th><th>Ушло (принято)</th><th>Ждёт</th><th>Не ушло</th><th>Остаток сейчас</th><th>Куда ушло</th><th>Статус</th>
                 </tr></thead>
                 <tbody>
                   {rows.map((r) => (
@@ -97,10 +117,11 @@ export function ControlClient() {
                       <td style={{ padding: '6px 8px 6px 0' }}>{r.name}</td>
                       <td>{fmt(r.arrived)} {r.unit}</td>
                       <td>{fmt(r.moved)}</td>
+                      <td style={{ color: r.pending ? '#2563eb' : undefined }}>{r.pending ? fmt(r.pending) : '—'}</td>
                       <td style={{ fontWeight: 600 }}>{fmt(r.left)}</td>
                       <td>{r.balance === null ? '—' : fmt(r.balance)}</td>
                       <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>{dest(r.to)}</td>
-                      <td style={{ color: LABEL[r.status].color, fontWeight: 600 }}>{data.transfersOk ? LABEL[r.status].text : '—'}</td>
+                      <td style={{ color: LABEL[r.status].color, fontWeight: 600 }}>{LABEL[r.status].text}</td>
                     </tr>
                   ))}
                 </tbody>

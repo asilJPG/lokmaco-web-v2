@@ -13,7 +13,7 @@ export default async function TransferControlPage() {
     <div className="grid">
       <div>
         <h1 className="page-title">Контроль основного склада</h1>
-        <p className="page-subtitle">Что пришло по накладным iiko и что с основного склада ушло перемещениями. Всё берётся из iiko.</p>
+        <p className="page-subtitle">Что пришло по накладным iiko и что с основного склада ушло перемещениями. Приходы — из iiko, перемещения — из нашей базы: созданные, но ещё не принятые получателем, видны отдельно синим.</p>
       </div>
       <ControlClient />
     </div>

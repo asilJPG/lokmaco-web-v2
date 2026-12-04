@@ -11,7 +11,7 @@
 
 export type Moved = { qty: number; to: Record<string, number> };
 
-export type RowStatus = 'not_moved' | 'partial' | 'ok' | 'over';
+export type RowStatus = 'not_moved' | 'partial' | 'waiting' | 'ok' | 'over';
 
 export type ControlRow = {
   product_id: string;
@@ -19,6 +19,8 @@ export type ControlRow = {
   unit: string;
   arrived: number;
   moved: number;
+  /** Перемещение создано, но получатель его ещё не принял — в iiko его пока нет. */
+  pending: number;
   /** Пришло минус ушло, не меньше нуля: сколько «зависло» с прихода. */
   left: number;
   /** Остаток основного склада сейчас. */
@@ -32,16 +34,19 @@ export type ProductInfo = { name: string; unit: string };
 const EPS = 0.0005;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
-export function statusOf(arrived: number, moved: number): RowStatus {
+export function statusOf(arrived: number, moved: number, pending = 0): RowStatus {
   if (moved > arrived + EPS) return 'over';
-  if (moved <= EPS) return 'not_moved';
-  if (arrived - moved > EPS) return 'partial';
-  return 'ok';
+  if (arrived - moved <= EPS) return 'ok';
+  // Не принятое получателем тоже считаем сделанным: кладовщик своё сделал.
+  if (arrived - moved - pending <= EPS) return 'waiting';
+  if (moved + pending <= EPS) return 'not_moved';
+  return 'partial';
 }
 
 export function buildControlRows(
   arrived: Map<string, number>,
   moved: Map<string, Moved>,
+  pending: Map<string, Moved>,
   balances: Map<string, number> | null,
   info: (id: string) => ProductInfo,
 ): { arrivedRows: ControlRow[]; movedWithoutArrival: ControlRow[] } {
@@ -50,19 +55,22 @@ export function buildControlRows(
     if (qty <= EPS) continue;
     const m = moved.get(id);
     const movedQty = m ? m.qty : 0;
+    const pend = pending.get(id);
+    const pendQty = pend ? pend.qty : 0;
     const { name, unit } = info(id);
     arrivedRows.push({
       product_id: id, name, unit,
       arrived: r3(qty),
       moved: r3(movedQty),
-      left: r3(Math.max(0, qty - movedQty)),
+      pending: r3(pendQty),
+      left: r3(Math.max(0, qty - movedQty - pendQty)),
       balance: balances ? r3(balances.get(id) ?? 0) : null,
-      status: statusOf(qty, movedQty),
-      to: m ? m.to : {},
+      status: statusOf(qty, movedQty, pendQty),
+      to: { ...(m ? m.to : {}), ...Object.fromEntries(Object.entries(pend ? pend.to : {}).map(([k, v]) => [`${k} (ждёт)`, v])) },
     });
   }
   // Сначала то, что вообще не ушло и больше всего по количеству.
-  const rank: Record<RowStatus, number> = { not_moved: 0, partial: 1, over: 2, ok: 3 };
+  const rank: Record<RowStatus, number> = { not_moved: 0, partial: 1, waiting: 2, over: 3, ok: 4 };
   arrivedRows.sort((a, b) => rank[a.status] - rank[b.status] || b.left - a.left || a.name.localeCompare(b.name, 'ru'));
 
   const movedWithoutArrival: ControlRow[] = [];
@@ -71,7 +79,7 @@ export function buildControlRows(
     const { name, unit } = info(id);
     movedWithoutArrival.push({
       product_id: id, name, unit,
-      arrived: 0, moved: r3(m.qty), left: 0,
+      arrived: 0, moved: r3(m.qty), pending: 0, left: 0,
       balance: balances ? r3(balances.get(id) ?? 0) : null,
       status: 'over', to: m.to,
     });

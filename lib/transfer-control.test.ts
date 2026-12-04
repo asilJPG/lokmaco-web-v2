@@ -9,12 +9,15 @@ describe('transfer-control', () => {
     expect(statusOf(10, 4)).toBe('partial');
     expect(statusOf(10, 10)).toBe('ok');
     expect(statusOf(10, 12)).toBe('over');
+    expect(statusOf(10, 0, 10)).toBe('waiting');
+    expect(statusOf(10, 4, 3)).toBe('partial');
   });
 
   it('считает зависшее и ставит «не ушло» наверх', () => {
     const { arrivedRows } = buildControlRows(
       new Map([['a', 10], ['b', 5], ['c', 3]]),
       new Map<string, Moved>([['a', { qty: 10, to: { Кухня: 10 } }], ['c', { qty: 1, to: { Бар: 1 } }]]),
+      new Map(),
       new Map([['b', 5]]),
       info,
     );
@@ -26,7 +29,7 @@ describe('transfer-control', () => {
 
   it('перемещение без прихода — отдельно', () => {
     const { arrivedRows, movedWithoutArrival } = buildControlRows(
-      new Map(), new Map([['x', { qty: 4, to: { Бар: 4 } }]]), null, info,
+      new Map(), new Map([['x', { qty: 4, to: { Бар: 4 } }]]), new Map(), null, info,
     );
     expect(arrivedRows).toEqual([]);
     expect(movedWithoutArrival).toHaveLength(1);
