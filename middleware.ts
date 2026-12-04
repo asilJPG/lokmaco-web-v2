@@ -16,6 +16,7 @@ const PUBLIC_API = new Set([
   '/api/auth/access-code',
   '/api/inbound/scan',
   '/api/telegram/purchases',
+  '/api/telegram/transfer-control',
   '/api/analytics/menu/track',
   '/api/menu-analytics/track',
   '/api/bookings',
