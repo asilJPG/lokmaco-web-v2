@@ -83,6 +83,15 @@ async function loadArrivals(filialId: number, mainId: string, from: string, to: 
   return { arrived, invoices };
 }
 
+/** Читающий запрос к iikoWeb: сокет иногда обрывается (ETIMEDOUT), повторяем. */
+async function withRetry<T>(step: string, fn: () => Promise<T>, tries = 3): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < tries; i++) {
+    try { return await fn(); } catch (e) { last = e; await new Promise((r) => setTimeout(r, 400 * (i + 1))); }
+  }
+  throw new Error(`${step}: ${last instanceof Error ? last.message : 'ошибка'}`);
+}
+
 /** Перемещения с основного склада из iikoWeb (в серверном API их выгрузки нет). */
 async function loadTransfers(
   filialId: number, main: { id: string; name: string }, stores: { id: string; name: string }[], from: string, to: string,
@@ -91,9 +100,11 @@ async function loadTransfers(
   const nameOf = (v: unknown) => stores.find((s) => sameStore(v, s))?.name || (typeof v === 'string' ? v : '?');
   return withIikoWebSession(async (cookies, url) => {
     const qs = new URLSearchParams({ dateFrom: from, dateTo: to, store: process.env.IIKO_STORE_NUM || '170243' }).toString();
-    const res = await iikoWebFetch(`${url}/api/documents/list?${qs}`, { cookies });
-    if (!res.ok) throw new Error(`iikoWeb ${res.status}`);
-    const payload = await res.json<any>();
+    const payload = await withRetry('список документов', async () => {
+      const res = await iikoWebFetch(`${url}/api/documents/list?${qs}`, { cookies });
+      if (!res.ok) throw new Error(`iikoWeb ${res.status}`);
+      return res.json<any>();
+    });
     const list: any[] = Array.isArray(payload) ? payload
       : Array.isArray(payload?.data?.documents) ? payload.data.documents
       : Array.isArray(payload?.data) ? payload.data
@@ -106,9 +117,11 @@ async function loadTransfers(
     const worker = async () => {
       while (cursor < queue.length) {
         const d = queue[cursor++];
-        const r = await iikoWebFetch(`${url}/api/documents/get/${d.id}?type=INTERNAL_TRANSFER`, { cookies });
-        if (!r.ok) continue;
-        const data = (await r.json<any>())?.data;
+        const data = await withRetry('документ перемещения', async () => {
+          const r = await iikoWebFetch(`${url}/api/documents/get/${d.id}?type=INTERNAL_TRANSFER`, { cookies });
+          if (!r.ok) throw new Error(`iikoWeb ${r.status}`);
+          return (await r.json<any>())?.data;
+        });
         const dest = nameOf(data?.storageTo ?? d.storageTo);
         for (const it of Array.isArray(data?.items) ? data.items : []) {
           const pid = typeof it?.product === 'string' ? it.product : '';
@@ -121,7 +134,7 @@ async function loadTransfers(
         }
       }
     };
-    await Promise.all(Array.from({ length: 4 }, worker));
+    await Promise.all(Array.from({ length: 3 }, worker));
     return { moved, count: mine.length };
   }, creds);
 }
