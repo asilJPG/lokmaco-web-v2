@@ -138,6 +138,7 @@ const HREF_TO_SECTION: Record<string, Section> = {
   '/dashboard/writeoff': 'writeoff',
   '/dashboard/services': 'services',
   '/dashboard/documents': 'documents',
+  '/dashboard/transfer-control': 'documents',
   '/dashboard/assets': 'assets',
   '/dashboard/analytics': 'analytics',
   '/dashboard/bazaar': 'bazaar',
