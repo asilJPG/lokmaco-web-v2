@@ -21,7 +21,7 @@ const ITEMS: Item[] = [
   { href: '/dashboard/inventory', label: 'Инвентаризация', icon: '📋', group: 'Склад' },
   { href: '/dashboard/production', label: 'Приготовление', icon: '🍳', group: 'Склад' },
   { href: '/dashboard/documents', label: 'Документы iiko', icon: '📑', group: 'Склад' },
-  { href: '/dashboard/transfer-control', label: 'Контроль основного склада', icon: '🔎', group: 'Склад', section: 'documents' },
+  { href: '/dashboard/transfer-control', label: 'Контроль основного склада', icon: '🔎', group: 'Склад', section: 'warehouseControl' },
   { href: '/dashboard/analytics', label: 'Обзор', icon: '📊', group: 'Аналитика' },
   { href: '/dashboard/menu-analytics', label: 'Аналитика меню', icon: '📱', group: 'Аналитика', section: 'analytics' },
   { href: '/dashboard/analytics?tab=pl', label: 'ОПиУ', icon: '📈', group: 'Аналитика', section: 'analytics.pl' },

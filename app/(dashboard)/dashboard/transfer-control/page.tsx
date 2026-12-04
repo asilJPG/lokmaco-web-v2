@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function TransferControlPage() {
   const session = await getSession();
-  requireAccess(session?.role, 'documents', '/dashboard/warehouse', session ? await getUserPermissions(session.id) : null);
+  requireAccess(session?.role, 'warehouseControl', '/dashboard/warehouse', session ? await getUserPermissions(session.id) : null);
   return (
     <div className="grid">
       <div>

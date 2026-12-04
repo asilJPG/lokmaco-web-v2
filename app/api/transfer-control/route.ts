@@ -11,7 +11,7 @@ const today = (offset = 0) => new Date(Date.now() + 5 * 3600_000 + offset * 8640
 
 export async function GET(req: Request) {
   const session = await requireSession();
-  if (!canAccess(session.role, 'documents', await getUserPermissions(session.id))) {
+  if (!canAccess(session.role, 'warehouseControl', await getUserPermissions(session.id))) {
     return Response.json({ error: 'Нет доступа' }, { status: 403 });
   }
   const ids = await getCurrentFilialIds();

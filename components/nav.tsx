@@ -48,7 +48,7 @@ const GROUPS: Group[] = [
       { href: '/dashboard/writeoff', label: 'Списание', icon: '🗑', section: 'writeoff' },
       { href: '/dashboard/services', label: 'Услуги', icon: '🧾', section: 'services' },
       { href: '/dashboard/documents', label: 'Документы iiko', icon: '📑', section: 'documents' },
-      { href: '/dashboard/transfer-control', label: 'Контроль склада', icon: '🔎', section: 'documents' },
+      { href: '/dashboard/transfer-control', label: 'Контроль склада', icon: '🔎', section: 'warehouseControl' },
       { href: '/dashboard/assets', label: 'Опись ОС', icon: '🏛', section: 'assets' },
     ],
   },

@@ -17,7 +17,7 @@ export type Section =
   | 'home' | 'profile' | 'assistant'
   | 'cashier' | 'inbox' | 'history' | 'attendance' | 'banquets'
   | 'balances' | 'transfer' | 'transferDirect' | 'invoice' | 'inventory' | 'production'
-  | 'writeoff' | 'services' | 'documents' | 'assets'
+  | 'writeoff' | 'services' | 'documents' | 'warehouseControl' | 'assets'
   | 'analytics' | 'analytics.pl' | 'analytics.abc' | 'analytics.liquidity'
   | 'analytics.sales' | 'analytics.purchases' | 'analytics.waiters'
   | 'bazaar'
@@ -58,6 +58,8 @@ const ACCESS: Record<Section, readonly string[] | typeof ALL> = {
   services: ['admin', 'supplier', 'director', 'accountant'],
   // Документы iiko — просмотр всех документов по складу.
   documents: ['admin', 'director', 'accountant'],
+  // Контроль основного склада: приходы iiko против перемещений.
+  warehouseControl: ['admin', 'director', 'accountant'],
   // Опись ОС.
   assets: ['admin', 'manager', 'accountant'],
 
@@ -138,7 +140,7 @@ const HREF_TO_SECTION: Record<string, Section> = {
   '/dashboard/writeoff': 'writeoff',
   '/dashboard/services': 'services',
   '/dashboard/documents': 'documents',
-  '/dashboard/transfer-control': 'documents',
+  '/dashboard/transfer-control': 'warehouseControl',
   '/dashboard/assets': 'assets',
   '/dashboard/analytics': 'analytics',
   '/dashboard/bazaar': 'bazaar',

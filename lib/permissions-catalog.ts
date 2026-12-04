@@ -32,6 +32,7 @@ export const SECTIONS_CATALOG: SectionGroup[] = [
       { id: 'writeoff', title: 'Списание', description: 'Акты списания (бой, порча, пищевые потери)', icon: '🗑️' },
       { id: 'services', title: 'Услуги', description: 'Акты приёма услуг без товара (доставка, транспорт)', icon: '🧾' },
       { id: 'documents', title: 'Документы iiko', description: 'Журнал складских документов из iikoWeb', icon: '📑' },
+      { id: 'warehouseControl', title: 'Контроль основного склада', description: 'Что пришло по накладным iiko и не ушло перемещением дальше', icon: '🔎' },
       { id: 'assets', title: 'Опись основных средств (ОС)', description: 'Оборудование, мебель, инвентаризация и схемы залов', icon: '🏛️' },
     ],
   },
