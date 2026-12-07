@@ -20,6 +20,7 @@ export const AUDIT_EVENT_TYPES = [
   'orderDeleted',
   'orderReturned',
   'orderPaid',
+  'orderPaidNoCash',
 ] as const;
 
 function decode(s: string): string {
@@ -61,6 +62,11 @@ export type AuditStep = {
   withWriteoff: boolean;
   user: string;
   auth: string;
+  /**
+   * Когда это случилось в жизни заказа: до пречека / после отмены пречека
+   * (гость уже видел счёт) / после оплаты; для блюд — было ли оно уже на кухне.
+   */
+  stage: string;
 };
 
 export type Risk = 'high' | 'medium' | 'low';
@@ -87,10 +93,48 @@ export type AuditOrder = {
 
 export type EmployeeStat = { name: string; orders: number; high: number; loss: number; deletedSum: number };
 
+/** Тип оплаты из справочника iiko: наличные ли и пробивается ли фискальный чек. */
+export type PayTypeInfo = { cash: boolean; fiscal: boolean };
+
+export type Payment = { type: string; amount: number };
+
+/** Оплаченный чек, по которому потом сделали возврат. */
+export type ReturnRow = {
+  orderId: string;
+  orderNum: string;
+  table: string;
+  waiter: string;
+  user: string;
+  paidAt: string;
+  returnedAt: string;
+  /** Сколько часов прошло от оплаты до возврата. */
+  hoursAfterPay: number;
+  sum: number;
+  before: Payment[];
+  /** Новый номер чека, под которым заказ пробили заново (iiko пишет его в комментарий). */
+  newNum: string;
+  newPaidAt: string;
+  newSum: number;
+  after: Payment[];
+  /** Сколько ушло из наличных в безнал при перевыставлении. */
+  cashToCard: number;
+  /** Сколько ушло из фискальных наличных в нефискальные (и наоборот — с минусом). */
+  fiscalToNon: number;
+  loss: number;
+  dishes: string;
+  comment: string;
+  flags: string[];
+  risk: Risk;
+};
+
 export type CashAudit = {
   orders: AuditOrder[];
+  returns: ReturnRow[];
   byEmployee: EmployeeStat[];
-  totals: { orders: number; high: number; loss: number; deletedNoWriteoff: number; cancels: number; returns: number };
+  totals: {
+    orders: number; high: number; loss: number; deletedNoWriteoff: number; cancels: number;
+    returns: number; returnsHigh: number; returnLoss: number; cashToCard: number;
+  };
 };
 
 type Acc = {
@@ -105,15 +149,36 @@ type Acc = {
   payments: string;
   cashier: string;
   steps: AuditStep[];
+  preTimes: string[];
+  paidTime: string;
 };
 
 const isNoWriteoff = (s: AuditStep) => !s.withWriteoff;
+
+function stageOf(st: AuditStep, o: Acc): string {
+  const t = st.time;
+  const lastPre = o.preTimes.filter((x) => x < t).sort().pop();
+  const lastCancel = o.steps.filter((x) => x.kind === 'cancel_precheque' && x.time < t).map((x) => x.time).sort().pop();
+  let phase: string;
+  if (st.kind === 'cancel_precheque') phase = 'после пречека: гость видел счёт';
+  else if (o.paidTime && t > o.paidTime) phase = 'после оплаты';
+  else if (!lastPre) phase = 'до пречека';
+  else if (lastCancel && lastCancel >= lastPre) phase = 'после отмены пречека: гость видел счёт';
+  else phase = 'после пречека';
+  if (st.kind === 'deleted_printed') return `${phase} · блюдо уже ушло на кухню`;
+  if (st.kind === 'deleted_new') return `${phase} · на кухню не отправлялось`;
+  return phase;
+}
 
 /**
  * `names` — id сотрудника → ФИО. Не найденный id показываем коротко, а не
  * выкидываем: уволенного в справочнике уже может не быть, а он и интересен.
  */
-export function buildCashAudit(events: IikoEvent[], names: Map<string, string>): CashAudit {
+export function buildCashAudit(
+  events: IikoEvent[],
+  names: Map<string, string>,
+  payTypes: Map<string, PayTypeInfo> = new Map(),
+): CashAudit {
   const who = (id: string | undefined) => (id ? names.get(id) || `сотрудник ${id.slice(0, 6)}` : '');
   const orders = new Map<string, Acc>();
 
@@ -125,7 +190,7 @@ export function buildCashAudit(events: IikoEvent[], names: Map<string, string>):
     if (!o) {
       o = {
         orderId: id, orderNum: String(num(a.orderNum)), table: String(num(a.tableNum)), openTime: a.openTime || '',
-        waiter: who(a.waiter), prechequed: [], paid: 0, paidCash: 0, payments: '', cashier: '', steps: [],
+        waiter: who(a.waiter), prechequed: [], paid: 0, paidCash: 0, payments: '', cashier: '', steps: [], preTimes: [], paidTime: '',
       };
       orders.set(id, o);
     }
@@ -135,11 +200,12 @@ export function buildCashAudit(events: IikoEvent[], names: Map<string, string>):
     const step = (kind: AuditStep['kind'], sum: number): AuditStep => ({
       time: e.date, kind, sum, dishes: a.dishes || '', reason: a.reason || '', comment: a.comment || '',
       withWriteoff: num(a.withWriteoff) > 0 || /со списанием/i.test(a.reason || ''),
-      user: who(a.user), auth: who(a.auth),
+      user: who(a.user), auth: who(a.auth), stage: '',
     });
 
     switch (e.type) {
       case 'orderPrechequed':
+        o.preTimes.push(e.date);
         o.prechequed.push(num(a.prechequeSum) || num(a.orderSumAfterDiscount) || num(a.sum));
         break;
       case 'orderCancelPrecheque':
@@ -163,18 +229,19 @@ export function buildCashAudit(events: IikoEvent[], names: Map<string, string>):
         o.paidCash = num(a.sumCash);
         o.payments = a.addedPayments || '';
         o.cashier = who(a.cashier || a.user);
+        o.paidTime = e.date;
         break;
     }
   }
 
   const result: AuditOrder[] = [];
   for (const o of orders.values()) {
+    for (const st of o.steps) st.stage = stageOf(st, o);
     const maxPre = o.prechequed.length ? Math.max(...o.prechequed) : 0;
     const cancels = o.steps.filter((s) => s.kind === 'cancel_precheque');
     const delPrinted = o.steps.filter((s) => s.kind === 'deleted_printed');
     const delNew = o.steps.filter((s) => s.kind === 'deleted_new');
     const deleted = o.steps.find((s) => s.kind === 'order_deleted');
-    const returned = o.steps.filter((s) => s.kind === 'returned');
 
     // Удаление «новых» (ещё не напечатанных) блюд до пречека — обычная
     // правка заказа; интересно, только если гость уже видел счёт.
@@ -227,14 +294,8 @@ export function buildCashAudit(events: IikoEvent[], names: Map<string, string>):
       flags.push('Удалены блюда после пречека');
       bump('medium');
     }
-    if (returned.length) {
-      // «95 - новый номер заказа» — iiko сам пишет это, когда чек пересоздали
-      // для исправления; голый возврат без перевыставления подозрительнее.
-      const reissued = returned.every((s) => /новый номер заказа/i.test(s.comment));
-      flags.push(reissued ? 'Возврат с перевыставлением' : 'Возврат чека');
-      bump(reissued ? 'low' : 'medium');
-      if (!reissued) loss = Math.max(loss, returned.reduce((s, r) => s + r.sum, 0));
-    }
+    // Возвраты оплаченных чеков разбираются отдельно (buildReturns): там
+    // важна не сумма пречека, а куда делись деньги при перевыставлении.
 
     // Пустой заказ, открытый по ошибке и удалённый, — шум.
     if (!flags.length || !risk) continue;
@@ -263,11 +324,21 @@ export function buildCashAudit(events: IikoEvent[], names: Map<string, string>):
       emp.set(name, e);
     }
   }
+  const returns = buildReturns(events, names, payTypes);
+  for (const r of returns) {
+    if (!r.user || r.risk === 'low') continue;
+    const e = emp.get(r.user) || { name: r.user, orders: 0, high: 0, loss: 0, deletedSum: 0 };
+    e.orders++;
+    if (r.risk === 'high') e.high++;
+    e.loss += r.loss;
+    emp.set(r.user, e);
+  }
   const byEmployee = [...emp.values()].sort((a, b) => b.high - a.high || b.loss - a.loss || b.orders - a.orders);
 
   const allSteps = result.flatMap((o) => o.steps);
   return {
     orders: result,
+    returns,
     byEmployee,
     totals: {
       orders: result.length,
@@ -275,7 +346,138 @@ export function buildCashAudit(events: IikoEvent[], names: Map<string, string>):
       loss: result.reduce((s, o) => s + o.loss, 0),
       deletedNoWriteoff: allSteps.filter((s) => (s.kind === 'deleted_printed') && isNoWriteoff(s)).reduce((s, x) => s + x.sum, 0),
       cancels: allSteps.filter((s) => s.kind === 'cancel_precheque').length,
-      returns: allSteps.filter((s) => s.kind === 'returned').length,
+      returns: returns.length,
+      returnsHigh: returns.filter((r) => r.risk === 'high').length,
+      returnLoss: returns.reduce((s, r) => s + r.loss, 0),
+      cashToCard: returns.reduce((s, r) => s + Math.max(0, r.cashToCard), 0),
     },
   };
+}
+
+/** «Uzcard: 300 000 uzs; Наличные-: 10 750 uzs» → [{Uzcard, 300000}, {Наличные-, 10750}]. */
+export function parsePayments(s: string): Payment[] {
+  const out: Payment[] = [];
+  for (const part of (s || '').split(';')) {
+    const i = part.lastIndexOf(':');
+    if (i < 0) continue;
+    const type = part.slice(0, i).trim();
+    const amount = Number(part.slice(i + 1).replace(/[^\d.,]/g, '').replace(',', '.'));
+    if (type && Number.isFinite(amount)) out.push({ type, amount });
+  }
+  return out;
+}
+
+/**
+ * Если справочника нет — угадываем по названию: «Наличные…» — наличные,
+ * минус в конце (у нас «Наличные-») — без фискального чека.
+ */
+function payInfo(type: string, payTypes: Map<string, PayTypeInfo>): PayTypeInfo {
+  return payTypes.get(type) || { cash: /налич/i.test(type), fiscal: !/-\s*$/.test(type) };
+}
+
+function split(p: Payment[], payTypes: Map<string, PayTypeInfo>) {
+  let cash = 0, card = 0, fiscalCash = 0, nonFiscalCash = 0;
+  for (const x of p) {
+    const i = payInfo(x.type, payTypes);
+    if (i.cash) {
+      cash += x.amount;
+      if (i.fiscal) fiscalCash += x.amount; else nonFiscalCash += x.amount;
+    } else card += x.amount;
+  }
+  return { cash, card, fiscalCash, nonFiscalCash };
+}
+
+const hoursBetween = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 3_600_000;
+
+/**
+ * Оплачено → возврат → (перевыставлено?).
+ *
+ * iiko при возврате с перевыставлением пишет в комментарий «95 - новый номер
+ * заказа.» — по номеру и смене находим новый чек и его оплату. Смотрим, куда
+ * делись деньги:
+ *  - не перевыставили или новый не оплачен — вся сумма вышла из кассы;
+ *  - перевыставили дешевле — разница;
+ *  - наличные стали картой — из ящика можно забрать наличные, а «карту»
+ *    банк не подтвердит (сверять с выпиской терминала);
+ *  - фискальные наличные стали нефискальными — уход от чека.
+ */
+export function buildReturns(events: IikoEvent[], names: Map<string, string>, payTypes: Map<string, PayTypeInfo>): ReturnRow[] {
+  const who = (id: string | undefined) => (id ? names.get(id) || `сотрудник ${id.slice(0, 6)}` : '');
+  const paidById = new Map<string, IikoEvent>();
+  const paidByNum = new Map<string, IikoEvent[]>();
+  for (const e of events) {
+    if (e.type !== 'orderPaid' && e.type !== 'orderPaidNoCash') continue;
+    paidById.set(e.attrs.orderId, e);
+    const k = `${num(e.attrs.session)}:${num(e.attrs.orderNum)}`;
+    const list = paidByNum.get(k) || [];
+    list.push(e);
+    paidByNum.set(k, list);
+  }
+
+  const rows: ReturnRow[] = [];
+  for (const r of events) {
+    if (r.type !== 'orderReturned') continue;
+    const a = r.attrs;
+    const orig = paidById.get(a.orderId);
+    const sum = num(a.orderSumAfterDiscount) || num(a.sum);
+    const before = orig ? parsePayments(orig.attrs.addedPayments) : [];
+    const newNum = a.comment?.match(/(\d+)\s*-\s*новый номер/i)?.[1] || '';
+    const next = newNum
+      ? (paidByNum.get(`${num(a.session)}:${newNum}`) || []).find((e) => e.date >= r.date)
+      : undefined;
+    const after = next ? parsePayments(next.attrs.addedPayments) : [];
+    const newSum = next ? num(next.attrs.orderSumAfterDiscount) || num(next.attrs.sum) : 0;
+
+    const b = split(before, payTypes);
+    const c = split(after, payTypes);
+    const cashToCard = next ? Math.round(b.cash - c.cash) : 0;
+    const fiscalToNon = next ? Math.round(c.nonFiscalCash - b.nonFiscalCash) : 0;
+    const hours = orig ? hoursBetween(orig.date, r.date) : 0;
+
+    const flags: string[] = [];
+    let risk: Risk = 'low';
+    let loss = 0;
+    if (!newNum) {
+      flags.push('Возврат без перевыставления');
+      loss = sum;
+      risk = b.cash > 0 ? 'high' : 'medium';
+    } else if (!next) {
+      flags.push(`Перевыставлен №${newNum}, но не оплачен`);
+      loss = sum;
+      risk = b.cash > 0 ? 'high' : 'medium';
+    } else if (newSum < sum - 1) {
+      flags.push('Перевыставлен дешевле');
+      loss = sum - newSum;
+      risk = 'high';
+    }
+    if (cashToCard > 1) {
+      flags.push(`Наличные → безнал ${Math.round(cashToCard).toLocaleString('ru-RU')}`);
+      // Круглая сумма на карте (300 000 + «хвост» наличными) — так не платит
+      // гость, так «перекладывают» кассу.
+      const roundCard = after.some((p) => !payInfo(p.type, payTypes).cash && p.amount >= 50_000 && p.amount % 10_000 === 0);
+      if (roundCard) flags.push('Круглая сумма на карте');
+      risk = 'high';
+    } else if (cashToCard < -1) {
+      flags.push('Безнал → наличные');
+      if (risk === 'low') risk = 'medium';
+    }
+    if (fiscalToNon > 1) {
+      flags.push('Фискальные → без чека');
+      if (risk === 'low') risk = 'medium';
+    } else if (fiscalToNon < -1) {
+      flags.push('Без чека → фискальные');
+    }
+    if (hours >= 1) flags.push(`Через ${Math.round(hours)} ч после оплаты`);
+    if (!flags.length) flags.push('Перевыставлен без изменений');
+
+    rows.push({
+      orderId: a.orderId, orderNum: String(num(a.orderNum)), table: String(num(a.tableNum)),
+      waiter: who(a.waiter), user: who(a.user),
+      paidAt: orig?.date || '', returnedAt: r.date, hoursAfterPay: Math.round(hours * 10) / 10,
+      sum, before, newNum, newPaidAt: next?.date || '', newSum, after,
+      cashToCard, fiscalToNon, loss: Math.round(loss), dishes: a.dishes || '', comment: a.comment || '', flags, risk,
+    });
+  }
+  const rank: Record<Risk, number> = { high: 0, medium: 1, low: 2 };
+  return rows.sort((x, y) => rank[x.risk] - rank[y.risk] || (y.loss + Math.abs(y.cashToCard)) - (x.loss + Math.abs(x.cashToCard)) || y.returnedAt.localeCompare(x.returnedAt));
 }

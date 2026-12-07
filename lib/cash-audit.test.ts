@@ -50,12 +50,37 @@ describe('cash audit', () => {
     expect(r.orders[0].loss).toBe(200000);
   });
 
-  it('ignores empty deleted orders and treats reissued returns as low', () => {
+  it('ignores empty deleted orders', () => {
+    const r = buildCashAudit([ev('12:00', 'orderDeleted', { orderId: 'empty' })], names);
+    expect(r.orders).toHaveLength(0);
+  });
+
+  const paid = (t: string, id: string, n: string, pays: string, sum: string) =>
+    ev(t, 'orderPaid', { orderId: id, orderNum: n, session: '230', addedPayments: pays, orderSumAfterDiscount: sum });
+  const ret = (t: string, comment: string) =>
+    ev(t, 'orderReturned', { orderId: 'p1', orderNum: '36', session: '230', orderSumAfterDiscount: '441830', comment });
+
+  it('paid cash → returned → reissued on round card sum is high', () => {
     const r = buildCashAudit([
-      ev('12:00', 'orderDeleted', { orderId: 'empty' }),
-      ev('13:00', 'orderReturned', { orderId: 'o2', sum: '100000', comment: '95 - новый номер заказа.' }),
+      paid('15:45', 'p1', '36', 'Наличные-: 441 830 uzs', '441830'),
+      ret('23:18', '111 - новый номер заказа.'),
+      paid('23:19', 'p2', '111', 'Humo: 340 000 uzs; Наличные-: 101 830 uzs', '441830'),
     ], names);
-    expect(r.orders).toHaveLength(1);
-    expect(r.orders[0]).toMatchObject({ orderId: 'o2', risk: 'low', loss: 0 });
+    const x = r.returns[0];
+    expect(x).toMatchObject({ newNum: '111', newSum: 441830, cashToCard: 340000, loss: 0, risk: 'high' });
+    expect(x.flags).toContain('Круглая сумма на карте');
+    expect(x.hoursAfterPay).toBeGreaterThan(7);
+    expect(r.totals.cashToCard).toBe(340000);
+  });
+
+  it('return without reissue loses the whole sum; plain reissue is low', () => {
+    const lost = buildCashAudit([paid('12:00', 'p1', '36', 'Наличные: 441 830 uzs', '441830'), ret('12:30', '')], names);
+    expect(lost.returns[0]).toMatchObject({ loss: 441830, risk: 'high' });
+    const same = buildCashAudit([
+      paid('12:00', 'p1', '36', 'Uzcard: 441 830 uzs', '441830'),
+      ret('12:05', '111 - новый номер заказа.'),
+      paid('12:06', 'p2', '111', 'Uzcard: 441 830 uzs', '441830'),
+    ], names);
+    expect(same.returns[0]).toMatchObject({ risk: 'low', loss: 0 });
   });
 });
