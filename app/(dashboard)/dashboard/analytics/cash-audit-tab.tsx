@@ -8,10 +8,10 @@ const day = (iso: string) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '
 const hm = (iso: string) => iso.slice(11, 16);
 
 /** Слова для руководителя, а не для айтишника. */
-const RISK: Record<Risk, { text: string; color: string; bg: string; border: string }> = {
-  high: { text: 'Проверить', color: 'var(--danger)', bg: 'rgba(220,38,38,0.07)', border: 'var(--danger)' },
-  medium: { text: 'Посмотреть', color: '#d97706', bg: 'rgba(217,119,6,0.06)', border: '#d97706' },
-  low: { text: 'Похоже на норму', color: 'var(--text-muted, #6b7280)', bg: 'transparent', border: 'var(--border)' },
+const RISK: Record<Risk, { text: string; border: string }> = {
+  high: { text: 'Проверить', border: 'var(--danger)' },
+  medium: { text: 'Посмотреть', border: '#d97706' },
+  low: { text: 'Похоже на норму', border: 'var(--border)' },
 };
 
 const STEP: Record<AuditStep['kind'], string> = {
@@ -84,24 +84,12 @@ export function CashAuditTab({ from, to }: { from: string; to: string }) {
 
   return (
     <div className="grid">
-      <section className="card" style={{ padding: 16 }}>
-        <div className="card__title"><span className="card__title-text">Как читать</span></div>
-        <div style={{ fontSize: 14, lineHeight: 1.6 }}>
-          Здесь заказы, где после выдачи счёта гостю что-то отменяли, удаляли или возвращали деньги.
-          Под каждым — что произошло, простыми словами, и <b>разница</b>: на сколько в кассу пришло меньше, чем было в счёте гостя.
-          <br />
-          <b style={{ color: RISK.high.color }}>Проверить</b> — деньги могли уйти мимо кассы: пересмотрите камеру на это время и спросите кассира.
-          {' '}<b style={{ color: RISK.medium.color }}>Посмотреть</b> — может быть честно (отказ гостя, «с собой»), но лучше уточнить.
-          {' '}Остальное — обычные исправления, они в «Все».
-        </div>
-      </section>
-
       <div className="stat-grid">
         <div className="stat-card"><div className="stat-card__label">Проверить</div>
-          <div className="stat-card__value" style={{ color: check.length ? 'var(--danger)' : 'var(--success)' }}>{check.length}</div>
+          <div className="stat-card__value">{check.length}</div>
           <div style={{ fontSize: 12, opacity: 0.7, marginTop: 2 }}>разница {fmt(sumAt(check))}</div></div>
         <div className="stat-card"><div className="stat-card__label">Посмотреть</div>
-          <div className="stat-card__value" style={{ color: look.length ? '#d97706' : undefined }}>{look.length}</div>
+          <div className="stat-card__value">{look.length}</div>
           <div style={{ fontSize: 12, opacity: 0.7, marginTop: 2 }}>разница {fmt(sumAt(look))}</div></div>
         <div className="stat-card"><div className="stat-card__label">Удалено готовых блюд без списания</div>
           <div className="stat-card__value">{fmt(data.totals.deletedNoWriteoff)}</div>
@@ -122,7 +110,7 @@ export function CashAuditTab({ from, to }: { from: string; to: string }) {
                 <tr key={e.name} style={{ cursor: 'pointer', background: who === e.name ? 'rgba(127,127,127,0.12)' : undefined }}
                   onClick={() => setWho(who === e.name ? '' : e.name)}>
                   <td style={td}>{e.name}</td><td style={td}>{e.orders}</td>
-                  <td style={{ ...td, color: e.high ? 'var(--danger)' : undefined, fontWeight: e.high ? 600 : undefined }}>{e.high}</td>
+                  <td style={{ ...td, fontWeight: e.high ? 600 : undefined }}>{e.high}</td>
                   <td style={td}>{fmt(e.loss)}</td>
                 </tr>
               ))}
@@ -150,23 +138,20 @@ export function CashAuditTab({ from, to }: { from: string; to: string }) {
               const k = RISK[c.risk];
               const isOpen = open === c.key;
               return (
-                <div key={c.key} style={{ borderLeft: `4px solid ${k.border}`, background: k.bg, borderRadius: 8, padding: '10px 12px' }}>
+                <div key={c.key} onClick={() => setOpen(isOpen ? null : c.key)}
+                  style={{ border: `1px solid ${k.border}`, borderRadius: 10, padding: '10px 12px', cursor: 'pointer' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'baseline' }}>
                     <div style={{ fontWeight: 600 }}>
                       {day(c.when)} в {hm(c.when)} · чек №{c.num}
                       {c.kind === 'return' && <span style={{ fontWeight: 400, opacity: 0.7 }}> · возврат денег</span>}
-                      <span style={{ color: k.color, marginLeft: 10 }}>{k.text}</span>
+                      <span style={{ fontWeight: 400, opacity: 0.6, marginLeft: 10 }}>{k.text}</span>
                     </div>
-                    <div style={{ fontSize: 18, fontWeight: 700, color: c.loss ? k.color : undefined }}>
+                    <div style={{ fontSize: 18, fontWeight: 700 }}>
                       {c.loss ? `−${fmt(c.loss)}` : 'сумма та же'}
                     </div>
                   </div>
                   <div style={{ marginTop: 6, fontSize: 14, lineHeight: 1.55 }}>{c.story}</div>
-                  <button type="button" className="btn btn--ghost btn--sm" style={{ marginTop: 6, padding: '2px 0' }}
-                    onClick={() => setOpen(isOpen ? null : c.key)}>
-                    {isOpen ? 'Скрыть подробности ▴' : 'Подробно по минутам ▾'}
-                  </button>
-                  {isOpen && (c.kind === 'order' ? <OrderDetails o={c.o} /> : <ReturnDetails r={c.r} />)}
+                  {isOpen && <div onClick={(e) => e.stopPropagation()} style={{ cursor: 'default' }}>{c.kind === 'order' ? <OrderDetails o={c.o} /> : <ReturnDetails r={c.r} />}</div>}
                 </div>
               );
             })}
@@ -193,7 +178,7 @@ function OrderDetails({ o }: { o: AuditOrder }) {
             <tr key={i}>
               <td style={{ ...td, whiteSpace: 'nowrap' }}>{s.time.slice(11, 19)}</td>
               <td style={td}>{STEP[s.kind]}{(s.kind === 'deleted_printed' || s.kind === 'deleted_new') && (s.withWriteoff ? ' (списано)' : ' (не списано)')}</td>
-              <td style={{ ...td, color: /гость видел счёт|после оплаты/.test(s.stage) ? 'var(--danger)' : undefined }}>{s.stage}</td>
+              <td style={td}>{s.stage}</td>
               <td style={td}>{s.dishes}</td>
               <td style={td}>{s.sum ? fmt(s.sum) : ''}</td>
               <td style={{ ...td, fontWeight: s.comment ? 600 : undefined }}>{s.comment || '—'}</td>
