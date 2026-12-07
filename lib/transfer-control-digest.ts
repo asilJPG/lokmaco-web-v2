@@ -5,10 +5,10 @@ import { todayTashkent, yesterdayTashkent } from '@/lib/period';
 /**
  * Вечерняя сводка «Контроль основного склада» админу в Telegram.
  *
- * Шлётся отдельным ботом (`TG_NOTIFY_BOT_TOKEN`) и в личку админа
- * (`TG_ADMIN_CHAT_ID`) — не в общую группу закупа, чтобы она не тонула.
- * ⚠️ Токен и чат берём ТОЛЬКО из этих переменных: общий `TG_BOT_TOKEN` —
- * другой бот.
+ * Шлётся общим ботом (`TG_BOT_TOKEN`; можно переопределить отдельным
+ * `TG_NOTIFY_BOT_TOKEN`) в личку админа (`TG_ADMIN_CHAT_ID`), а не в группу
+ * закупа, чтобы не тонула. ⚠️ Админ должен хоть раз нажать /start у бота —
+ * иначе Telegram не даст боту написать первым.
  */
 const HANG_HOURS = 6;
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -19,9 +19,9 @@ function env(name: string): string {
 }
 
 async function send(text: string): Promise<boolean> {
-  const token = env('TG_NOTIFY_BOT_TOKEN');
+  const token = env('TG_NOTIFY_BOT_TOKEN') || env('TG_BOT_TOKEN');
   const chat = env('TG_ADMIN_CHAT_ID');
-  if (!token || !chat) throw new Error('Не заданы TG_NOTIFY_BOT_TOKEN / TG_ADMIN_CHAT_ID');
+  if (!token || !chat) throw new Error('Не заданы TG_BOT_TOKEN / TG_ADMIN_CHAT_ID');
   const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
