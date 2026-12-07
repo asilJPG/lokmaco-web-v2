@@ -30,6 +30,7 @@ const ITEMS: Item[] = [
   { href: '/dashboard/analytics?tab=sales', label: 'Продажи по группам', icon: '🥗', group: 'Аналитика', section: 'analytics.sales' },
   { href: '/dashboard/analytics?tab=purchases', label: 'Закупки', icon: '🏷', group: 'Аналитика', section: 'analytics.purchases' },
   { href: '/dashboard/analytics?tab=waiters', label: 'Официанты', icon: '👨‍🍳', group: 'Аналитика', section: 'analytics.waiters' },
+  { href: '/dashboard/analytics?tab=cashAudit', label: 'Касса: удаления и отмены', icon: '🚨', group: 'Аналитика', section: 'analytics.cashAudit' },
   { href: '/dashboard/attendance', label: 'Явки', icon: '🕒', group: 'Смена' },
   { href: '/dashboard/bazaar', label: 'Сверка закупа (базар)', icon: '🛒', group: 'Финансы', section: 'bazaar' },
   { href: '/dashboard/safe', label: 'Сейф', icon: '💰', group: 'Финансы' },

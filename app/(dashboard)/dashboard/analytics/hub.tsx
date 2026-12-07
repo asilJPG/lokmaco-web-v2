@@ -7,9 +7,10 @@ import { IikoTabs } from './iiko-tabs';
 import { DishesTab } from './dishes-tab';
 import { LiquidityTab } from './liquidity-tab';
 import { PricesTab } from './prices-tab';
+import { CashAuditTab } from './cash-audit-tab';
 import { canAccess, type Section } from '@/lib/access';
 
-export type TabId = 'overview' | 'pl' | 'abc' | 'liquidity' | 'sales' | 'purchases' | 'waiters';
+export type TabId = 'overview' | 'pl' | 'abc' | 'liquidity' | 'sales' | 'purchases' | 'waiters' | 'cashAudit';
 
 // Роли вкладок — из lib/access.ts, как в легаси: менеджеру видны только те,
 // что и там («Продажи»), остальное — финансовая кухня для admin/director.
@@ -21,6 +22,7 @@ const TABS: { id: TabId; label: string; section: Section }[] = [
   { id: 'sales', label: 'Продажи по группам', section: 'analytics.sales' },
   { id: 'purchases', label: 'Закупки', section: 'analytics.purchases' },
   { id: 'waiters', label: 'Официанты', section: 'analytics.waiters' },
+  { id: 'cashAudit', label: 'Касса: удаления', section: 'analytics.cashAudit' },
 ];
 
 /** Явки и Сверка уехали в «Смену» и «Финансы» — старые ссылки не должны ломаться. */
@@ -78,6 +80,7 @@ export function AnalyticsHub({ from, to, role }: { from: string; to: string; rol
       {tab === 'abc' && <DishesTab from={from} to={to} />}
       {tab === 'liquidity' && <LiquidityTab />}
       {tab === 'purchases' && <PricesTab from={from} to={to} />}
+      {tab === 'cashAudit' && <CashAuditTab from={from} to={to} />}
       {(tab === 'pl' || tab === 'sales' || tab === 'waiters') && (
         <IikoTabs from={from} to={to} tab={tab} />
       )}

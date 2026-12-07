@@ -62,6 +62,7 @@ const GROUPS: Group[] = [
       { href: '/dashboard/analytics?tab=liquidity', label: 'Ликвидность', icon: '🧊', section: 'analytics.liquidity' },
       { href: '/dashboard/analytics?tab=purchases', label: 'Закупки', icon: '🏷', section: 'analytics.purchases' },
       { href: '/dashboard/analytics?tab=waiters', label: 'Официанты', icon: '👨‍🍳', section: 'analytics.waiters' },
+      { href: '/dashboard/analytics?tab=cashAudit', label: 'Касса: удаления', icon: '🚨', section: 'analytics.cashAudit' },
     ],
   },
   {

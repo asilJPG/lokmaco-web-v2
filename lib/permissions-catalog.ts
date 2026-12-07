@@ -60,6 +60,7 @@ export const SECTIONS_CATALOG: SectionGroup[] = [
       { id: 'analytics.sales', title: 'Продажи по группам', description: 'Динамика продаж по категориям меню', icon: '🥗' },
       { id: 'analytics.purchases', title: 'Закупки', description: 'Динамика цен закупаемых продуктов', icon: '🏷️' },
       { id: 'analytics.waiters', title: 'Официанты', description: 'Показатели выручки и чеков по официантам', icon: '👨‍🍳' },
+      { id: 'analytics.cashAudit', title: 'Касса: удаления и отмены', description: 'Отмены пречека, удаления блюд и заказов, возвраты — кто и на сколько', icon: '🚨' },
     ],
   },
   {

@@ -19,7 +19,7 @@ export type Section =
   | 'balances' | 'transfer' | 'transferDirect' | 'invoice' | 'inventory' | 'production'
   | 'writeoff' | 'services' | 'documents' | 'warehouseControl' | 'assets'
   | 'analytics' | 'analytics.pl' | 'analytics.abc' | 'analytics.liquidity'
-  | 'analytics.sales' | 'analytics.purchases' | 'analytics.waiters'
+  | 'analytics.sales' | 'analytics.purchases' | 'analytics.waiters' | 'analytics.cashAudit'
   | 'bazaar'
   | 'safe' | 'wages' | 'pnl' | 'reconciliation' | 'taxReport'
   | 'adminUsers' | 'adminFilials';
@@ -73,6 +73,7 @@ const ACCESS: Record<Section, readonly string[] | typeof ALL> = {
   'analytics.sales': ['admin', 'director'],
   'analytics.purchases': ['admin', 'director'],
   'analytics.waiters': ['admin', 'director', 'manager'],
+  'analytics.cashAudit': ['admin', 'director'],
 
   // Сверка закупа на базаре — бухгалтер вносит остаток, админ всё + удаление.
   bazaar: ['admin', 'accountant', 'director'],
