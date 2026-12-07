@@ -74,7 +74,7 @@ export function CashAuditTab({ from, to }: { from: string; to: string }) {
           <div className="stat-card__value">{data.totals.cancels}</div></div>
         <div className="stat-card"><div className="stat-card__label">Возвратов оплаченных (опасных)</div>
           <div className="stat-card__value" style={{ color: data.totals.returnsHigh ? 'var(--danger)' : undefined }}>{data.totals.returns} ({data.totals.returnsHigh})</div></div>
-        <div className="stat-card"><div className="stat-card__label">Наличные → безнал при возврате</div>
+        <div className="stat-card"><div className="stat-card__label">Наличные → безнал (справочно)</div>
           <div className="stat-card__value">{fmt(data.totals.cashToCard)}</div></div>
       </div>
 
@@ -189,9 +189,9 @@ function ReturnsTable({ rows }: { rows: ReturnRow[] }) {
     <section className="card" style={{ padding: 16, overflowX: 'auto' }}>
       <div className="card__title"><span className="card__title-text">Оплачено → возврат</span></div>
       <div className="field__hint" style={{ marginBottom: 8 }}>
-        Чек оплатили, потом сделали возврат и (обычно) пробили заново под новым номером. Смотрим, куда делись деньги:
-        не перевыставили или дешевле — сумма вышла из кассы; наличные стали картой — сверять с выпиской терминала
-        (наличные могли забрать); «Наличные» → «Наличные-» — ушли из фискального чека.
+        Чек оплатили, потом сделали возврат и пробили заново под новым номером. Риск — только если из кассы ушли
+        деньги: не перевыставили, не оплатили, оплатили дешевле или удалили блюда. Смена способа оплаты при той же
+        сумме — просто пометка (видна в «Все»).
       </div>
       {rows.length === 0 ? <div className="empty-state">Нет</div> : (
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>

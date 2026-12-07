@@ -387,6 +387,34 @@ function split(p: Payment[], payTypes: Map<string, PayTypeInfo>) {
   return { cash, card, fiscalCash, nonFiscalCash };
 }
 
+/** «Чай × 2; Локма (Шоколад ×1)» → Map{чай: 2, локма: 1} — модификаторы в скобках не считаем. */
+function dishCounts(s: string): Map<string, number> {
+  const m = new Map<string, number>();
+  for (let part of s.split(';')) {
+    part = part.replace(/\([^)]*\)/g, '').trim();
+    if (!part) continue;
+    let qty = 1;
+    const tail = part.match(/\s*[×x]\s*(\d+(?:[.,]\d+)?)\s*$/i);
+    const head = part.match(/^(\d+(?:[.,]\d+)?)\s*[×x]\s*/i);
+    if (tail) { qty = Number(tail[1].replace(',', '.')); part = part.slice(0, tail.index); }
+    else if (head) { qty = Number(head[1].replace(',', '.')); part = part.slice(head[0].length); }
+    const k = part.trim().toLowerCase();
+    m.set(k, (m.get(k) || 0) + qty);
+  }
+  return m;
+}
+
+/** Что было в старом чеке и нет (или меньше) в новом. */
+export function diffDishes(before: string, after: string): string[] {
+  const a = dishCounts(before), b = dishCounts(after);
+  const out: string[] = [];
+  for (const [k, q] of a) {
+    const left = q - (b.get(k) || 0);
+    if (left > 0) out.push(left === 1 ? k : `${k} × ${left}`);
+  }
+  return out;
+}
+
 const hoursBetween = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 3_600_000;
 
 /**
@@ -434,6 +462,17 @@ export function buildReturns(events: IikoEvent[], names: Map<string, string>, pa
     const fiscalToNon = next ? Math.round(c.nonFiscalCash - b.nonFiscalCash) : 0;
     const hours = orig ? hoursBetween(orig.date, r.date) : 0;
 
+    // Что удалили/отменили в новом чеке до его оплаты.
+    const newId = next?.attrs.orderId;
+    const removedInNew = newId
+      ? events.filter((e) => e.attrs.orderId === newId && e.date >= r.date
+          && (e.type === 'deletedPrintedItems' || e.type === 'deletedNewItems'))
+      : [];
+    const removedDishes = diffDishes(a.dishes || '', next?.attrs.dishes || '');
+
+    // Риск — только когда из кассы реально ушли деньги: чек не перевыставили,
+    // не оплатили, оплатили дешевле или что-то из него удалили. Смена способа
+    // оплаты при той же сумме — не кража, это просто пометка.
     const flags: string[] = [];
     let risk: Risk = 'low';
     let loss = 0;
@@ -446,29 +485,27 @@ export function buildReturns(events: IikoEvent[], names: Map<string, string>, pa
       loss = sum;
       risk = b.cash > 0 ? 'high' : 'medium';
     } else if (newSum < sum - 1) {
-      flags.push('Перевыставлен дешевле');
+      flags.push(`Перевыставлен дешевле на ${Math.round(sum - newSum).toLocaleString('ru-RU')}`);
       loss = sum - newSum;
       risk = 'high';
     }
-    if (cashToCard > 1) {
-      flags.push(`Наличные → безнал ${Math.round(cashToCard).toLocaleString('ru-RU')}`);
-      // Круглая сумма на карте (300 000 + «хвост» наличными) — так не платит
-      // гость, так «перекладывают» кассу.
-      const roundCard = after.some((p) => !payInfo(p.type, payTypes).cash && p.amount >= 50_000 && p.amount % 10_000 === 0);
-      if (roundCard) flags.push('Круглая сумма на карте');
-      risk = 'high';
-    } else if (cashToCard < -1) {
-      flags.push('Безнал → наличные');
+    if (removedInNew.length) {
+      const what = removedInNew.map((e) => e.attrs.dishes).filter(Boolean).join('; ');
+      flags.push(`В новом чеке удалили: ${what || removedInNew.length + ' поз.'}`);
       if (risk === 'low') risk = 'medium';
+    } else if (removedDishes.length && newSum < sum - 1) {
+      flags.push(`Пропало из чека: ${removedDishes.join('; ')}`);
     }
-    if (fiscalToNon > 1) {
-      flags.push('Фискальные → без чека');
-      if (risk === 'low') risk = 'medium';
-    } else if (fiscalToNon < -1) {
-      flags.push('Без чека → фискальные');
-    }
-    if (hours >= 1) flags.push(`Через ${Math.round(hours)} ч после оплаты`);
-    if (!flags.length) flags.push('Перевыставлен без изменений');
+
+    // Справочно, на риск не влияет.
+    const info: string[] = [];
+    if (cashToCard > 1) info.push(`наличные → безнал ${Math.round(cashToCard).toLocaleString('ru-RU')}`);
+    else if (cashToCard < -1) info.push('безнал → наличные');
+    if (fiscalToNon > 1) info.push('фискальные → без чека');
+    else if (fiscalToNon < -1) info.push('без чека → фискальные');
+    if (hours >= 1) info.push(`через ${Math.round(hours)} ч после оплаты`);
+    if (!flags.length) flags.push(info.length ? 'Сумма та же, сменили оплату' : 'Перевыставлен без изменений');
+    if (info.length) flags.push(info.join(', '));
 
     rows.push({
       orderId: a.orderId, orderNum: String(num(a.orderNum)), table: String(num(a.tableNum)),

@@ -60,17 +60,27 @@ describe('cash audit', () => {
   const ret = (t: string, comment: string) =>
     ev(t, 'orderReturned', { orderId: 'p1', orderNum: '36', session: '230', orderSumAfterDiscount: '441830', comment });
 
-  it('paid cash → returned → reissued on round card sum is high', () => {
+  it('same sum with only payment method changed is low (just a note)', () => {
     const r = buildCashAudit([
       paid('15:45', 'p1', '36', 'Наличные-: 441 830 uzs', '441830'),
       ret('23:18', '111 - новый номер заказа.'),
       paid('23:19', 'p2', '111', 'Humo: 340 000 uzs; Наличные-: 101 830 uzs', '441830'),
     ], names);
     const x = r.returns[0];
-    expect(x).toMatchObject({ newNum: '111', newSum: 441830, cashToCard: 340000, loss: 0, risk: 'high' });
-    expect(x.flags).toContain('Круглая сумма на карте');
+    expect(x).toMatchObject({ newNum: '111', newSum: 441830, cashToCard: 340000, loss: 0, risk: 'low' });
+    expect(x.flags[0]).toBe('Сумма та же, сменили оплату');
     expect(x.hoursAfterPay).toBeGreaterThan(7);
     expect(r.totals.cashToCard).toBe(340000);
+  });
+
+  it('reissued cheaper is high and shows what disappeared', () => {
+    const r = buildCashAudit([
+      paid('12:00', 'p1', '36', 'Наличные-: 441 830 uzs', '441830'),
+      { ...ret('12:30', '111 - новый номер заказа.'), attrs: { ...ret('12:30', '').attrs, comment: '111 - новый номер заказа.', dishes: 'Рибай × 2; Чай' } },
+      { ...paid('12:31', 'p2', '111', 'Наличные-: 300 000 uzs', '300000'), attrs: { ...paid('12:31', 'p2', '111', 'Наличные-: 300 000 uzs', '300000').attrs, dishes: 'Рибай; Чай' } },
+    ], names);
+    expect(r.returns[0]).toMatchObject({ risk: 'high', loss: 141830 });
+    expect(r.returns[0].flags).toContain('Пропало из чека: рибай');
   });
 
   it('return without reissue loses the whole sum; plain reissue is low', () => {
