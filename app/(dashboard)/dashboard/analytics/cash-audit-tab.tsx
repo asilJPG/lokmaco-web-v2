@@ -18,6 +18,7 @@ const STEP: Record<AuditStep['kind'], string> = {
   deleted_new: 'Удалено (не напечатано)',
   order_deleted: 'Заказ удалён',
   returned: 'Возврат чека',
+  moved: 'Перенос на другой стол',
 };
 
 const th: React.CSSProperties = { textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' };
@@ -164,7 +165,7 @@ function OrderRow({ o, open, toggle }: { o: AuditOrder; open: boolean; toggle: (
               {o.steps.map((s, i) => (
                 <tr key={i}>
                   <td style={{ ...td, whiteSpace: 'nowrap' }}>{s.time.slice(11, 19)}</td>
-                  <td style={td}>{STEP[s.kind]}{s.kind !== 'cancel_precheque' && s.kind !== 'order_deleted' && s.kind !== 'returned' && (s.withWriteoff ? ' (со списанием)' : ' (без списания)')}</td>
+                  <td style={td}>{STEP[s.kind]}{(s.kind === 'deleted_printed' || s.kind === 'deleted_new') && (s.withWriteoff ? ' (со списанием)' : ' (без списания)')}</td>
                   <td style={{ ...td, color: /гость видел счёт|после оплаты/.test(s.stage) ? 'var(--danger)' : undefined }}>{s.stage}</td>
                   <td style={td}>{s.dishes}</td>
                   <td style={td}>{s.sum ? fmt(s.sum) : ''}</td>

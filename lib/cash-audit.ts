@@ -21,6 +21,8 @@ export const AUDIT_EVENT_TYPES = [
   'orderReturned',
   'orderPaid',
   'orderPaidNoCash',
+  'orderMoved',
+  'serviceChequeForDishesPrinted',
 ] as const;
 
 function decode(s: string): string {
@@ -53,7 +55,7 @@ export function num(v: string | undefined): number {
 /** Строчка про удаление/возврат внутри заказа. */
 export type AuditStep = {
   time: string;
-  kind: 'cancel_precheque' | 'deleted_printed' | 'deleted_new' | 'order_deleted' | 'returned';
+  kind: 'cancel_precheque' | 'deleted_printed' | 'deleted_new' | 'order_deleted' | 'returned' | 'moved';
   sum: number;
   dishes: string;
   reason: string;
@@ -151,6 +153,8 @@ type Acc = {
   steps: AuditStep[];
   preTimes: string[];
   paidTime: string;
+  /** Что официант писал в заказе на кухню (там бывает «с собой» / «saboy»). */
+  kitchenText: string;
 };
 
 const isNoWriteoff = (s: AuditStep) => !s.withWriteoff;
@@ -161,6 +165,7 @@ function stageOf(st: AuditStep, o: Acc): string {
   const lastCancel = o.steps.filter((x) => x.kind === 'cancel_precheque' && x.time < t).map((x) => x.time).sort().pop();
   let phase: string;
   if (st.kind === 'cancel_precheque') phase = 'после пречека: гость видел счёт';
+  else if (st.kind === 'moved') phase = lastCancel ? 'после отмены пречека' : 'перенос стола';
   else if (o.paidTime && t > o.paidTime) phase = 'после оплаты';
   else if (!lastPre) phase = 'до пречека';
   else if (lastCancel && lastCancel >= lastPre) phase = 'после отмены пречека: гость видел счёт';
@@ -190,11 +195,12 @@ export function buildCashAudit(
     if (!o) {
       o = {
         orderId: id, orderNum: String(num(a.orderNum)), table: String(num(a.tableNum)), openTime: a.openTime || '',
-        waiter: who(a.waiter), prechequed: [], paid: 0, paidCash: 0, payments: '', cashier: '', steps: [], preTimes: [], paidTime: '',
+        waiter: who(a.waiter), prechequed: [], paid: 0, paidCash: 0, payments: '', cashier: '', steps: [], preTimes: [], paidTime: '', kitchenText: '',
       };
       orders.set(id, o);
     }
     if (a.waiter) o.waiter = who(a.waiter);
+    const prevTable = o.table;
     if (a.tableNum) o.table = String(num(a.tableNum));
 
     const step = (kind: AuditStep['kind'], sum: number): AuditStep => ({
@@ -223,6 +229,16 @@ export function buildCashAudit(
         break;
       case 'orderReturned':
         o.steps.push(step('returned', num(a.orderSumAfterDiscount) || num(a.sum)));
+        break;
+      case 'orderMoved': {
+        const st = step('moved', 0);
+        st.dishes = '';
+        st.comment = `стол ${prevTable} → ${o.table}`;
+        o.steps.push(st);
+        break;
+      }
+      case 'serviceChequeForDishesPrinted':
+        o.kitchenText += ` ${a.dishes || ''}`;
         break;
       case 'orderPaid':
         o.paid = num(a.orderSumAfterDiscount) || num(a.sum);
@@ -269,9 +285,21 @@ export function buildCashAudit(
     const serviceRemoved = closedLower && ratio >= 1.09 && ratio <= 1.16
       && !delPrinted.length && !delNewAfterPre.length;
     if (cancels.length && serviceRemoved) {
-      flags.push(`Снято обслуживание после пречека (${Math.round((ratio - 1) * 100)}%)`);
+      // Обслуживание в iiko привязано к столу: перенос на стол «с собой»
+      // снимает 13% сам. Честный случай — гость берёт навынос и платит сразу;
+      // кража — гость в зале заплатил по первому пречеку, а заказ потом
+      // перенесли и разницу забрали. Отличаем по пометке «с собой» на кухне и
+      // по тому, сколько гость сидел со счётом до отмены.
+      const firstPre = o.preTimes[0];
+      const waitMin = firstPre ? (Date.parse(cancels[0].time) - Date.parse(firstPre)) / 60_000 : 0;
+      const move = o.steps.find((x) => x.kind === 'moved' && x.time >= cancels[0].time);
+      const takeaway = /sabo[iy]|с\s*собой|собой|навынос|take\s*away/i.test(o.kitchenText);
+      const pct = Math.round((ratio - 1) * 100);
+      flags.push(move ? `Снято обслуживание ${pct}%: ${move.comment}` : `Снято обслуживание после пречека (${pct}%)`);
+      if (takeaway) flags.push('в заказе на кухню «с собой»');
+      if (waitMin >= 1) flags.push(`счёт висел ${Math.round(waitMin)} мин`);
       loss = Math.max(loss, maxPre - o.paid);
-      bump(o.paidCash > 0 ? 'medium' : 'low');
+      bump(!takeaway && o.paidCash > 0 && waitMin >= 3 ? 'medium' : 'low');
     } else if (cancels.length && closedLower) {
       flags.push('Пречек отменён, закрыт на меньшую сумму');
       loss = Math.max(loss, maxPre - o.paid);
@@ -314,7 +342,7 @@ export function buildCashAudit(
   // кассир, а PIN менеджера часто вводят «на автомате». Авторизовавшего видно в деталях.
   const emp = new Map<string, EmployeeStat>();
   for (const o of result) {
-    const actors = new Set(o.steps.filter((s) => s.kind !== 'deleted_new').map((s) => s.user).filter(Boolean));
+    const actors = new Set(o.steps.filter((s) => s.kind !== 'deleted_new' && s.kind !== 'moved').map((s) => s.user).filter(Boolean));
     for (const name of actors) {
       const e = emp.get(name) || { name, orders: 0, high: 0, loss: 0, deletedSum: 0 };
       e.orders++;
