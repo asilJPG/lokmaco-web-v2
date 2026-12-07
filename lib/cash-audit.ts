@@ -91,6 +91,8 @@ export type AuditOrder = {
   steps: AuditStep[];
   flags: string[];
   risk: Risk;
+  /** Что случилось — одним абзацем простыми словами, для руководителя. */
+  story: string;
 };
 
 export type EmployeeStat = { name: string; orders: number; high: number; loss: number; deletedSum: number };
@@ -127,6 +129,7 @@ export type ReturnRow = {
   comment: string;
   flags: string[];
   risk: Risk;
+  story: string;
 };
 
 export type CashAudit = {
@@ -158,6 +161,64 @@ type Acc = {
 };
 
 const isNoWriteoff = (s: AuditStep) => !s.withWriteoff;
+
+const money = (n: number) => Math.round(n).toLocaleString('ru-RU');
+const hhmm = (iso: string) => iso.slice(11, 16);
+const payText = (p: Payment[]) => p.map((x) => `${x.type.replace(/-$/, ' (без чека)')} ${money(x.amount)}`).join(' + ');
+
+/**
+ * Пересказ заказа простыми словами: что увидел гость, что сделал кассир и
+ * сколько в итоге пришло в кассу. Удаления до выдачи счёта не пересказываем —
+ * это обычная правка заказа.
+ */
+function orderStory(o: Acc, maxPre: number, deleted: boolean, loss: number): string {
+  const out: string[] = [];
+  const firstPre = o.preTimes[0];
+  if (maxPre) out.push(`В ${hhmm(firstPre || o.openTime)} гостю выдали счёт на ${money(maxPre)}.`);
+  const relevant = o.steps.filter((x) => (firstPre ? x.time >= firstPre : x.kind !== 'deleted_new'));
+  for (const x of relevant) {
+    const by = x.user ? ` ${x.user}` : '';
+    const pin = x.auth && x.auth !== x.user ? ` (подтвердил PIN ${x.auth})` : '';
+    const why = x.comment ? `, причина «${x.comment}»` : '';
+    switch (x.kind) {
+      case 'cancel_precheque': out.push(`В ${hhmm(x.time)} кассир${by} отменил этот счёт${pin}.`); break;
+      case 'moved': {
+        const to = Number(x.comment.split('→').pop());
+        out.push(`Перенёс заказ: ${x.comment}${to >= 200 ? ' (стол «с собой» — обслуживание 13% снялось)' : ''}.`);
+        break;
+      }
+      case 'deleted_printed':
+        out.push(`Удалил уже приготовленное «${x.dishes}» на ${money(x.sum)}${why}${x.withWriteoff ? ', продукт списан' : ', продукт не списан'}.`);
+        break;
+      case 'deleted_new': if (x.sum > 0) out.push(`Убрал из заказа «${x.dishes}» на ${money(x.sum)}${why}.`); break;
+      case 'order_deleted': out.push('Удалил заказ целиком.'); break;
+    }
+  }
+  if (o.paid) out.push(`Заказ закрыли на ${money(o.paid)}${o.paidCash >= o.paid ? ' наличными' : o.paidCash > 0 ? `, из них наличными ${money(o.paidCash)}` : ''}.`);
+  else if (deleted) out.push('Денег в кассу по этому заказу не поступило.');
+  if (loss > 0) out.push(`Разница со счётом гостя — ${money(loss)}.`);
+  return out.join(' ');
+}
+
+function returnStory(r: {
+  orderNum: string; user: string; paidAt: string; returnedAt: string; sum: number; before: Payment[];
+  newNum: string; next: boolean; newSum: number; after: Payment[]; removed: string; hours: number;
+}): string {
+  const out: string[] = [];
+  out.push(r.paidAt
+    ? `Чек №${r.orderNum} оплатили в ${hhmm(r.paidAt)}: ${payText(r.before) || money(r.sum)}.`
+    : `Чек №${r.orderNum} на ${money(r.sum)} был оплачен раньше периода.`);
+  out.push(`В ${hhmm(r.returnedAt)}${r.hours >= 1 ? ` (через ${Math.round(r.hours)} ч)` : ''} кассир ${r.user} сделал возврат`);
+  if (!r.newNum) out[out.length - 1] += ` и заново не пробил — ${money(r.sum)} ушли из кассы.`;
+  else if (!r.next) out[out.length - 1] += ` и создал новый чек №${r.newNum}, но его так и не оплатили — ${money(r.sum)} ушли из кассы.`;
+  else {
+    out[out.length - 1] += ` и пробил заново как №${r.newNum}: ${payText(r.after) || money(r.newSum)}.`;
+    if (r.newSum < r.sum - 1) out.push(`Новый чек дешевле на ${money(r.sum - r.newSum)}${r.removed ? `, пропало: ${r.removed}` : ''}.`);
+    else if (r.newSum > r.sum + 1) out.push(`Сумма стала больше на ${money(r.newSum - r.sum)}${r.removed ? ` (убрали «${r.removed}», добавили другое)` : ''}.`);
+    else out.push(r.removed ? `Сумма та же, но убрали «${r.removed}».` : 'Сумма та же — поменяли только способ оплаты.');
+  }
+  return out.join(' ');
+}
 
 function stageOf(st: AuditStep, o: Acc): string {
   const t = st.time;
@@ -282,8 +343,11 @@ export function buildCashAudit(
     // удаляли — значит, сняли обслуживание. Бывает по просьбе гостя, но если
     // гость платил по пречеку с обслуживанием, разница уходит в карман.
     const ratio = o.paid > 0 ? maxPre / o.paid : 0;
-    const serviceRemoved = closedLower && ratio >= 1.09 && ratio <= 1.16
-      && !delPrinted.length && !delNewAfterPre.length;
+    // Удаления до выдачи счёта на итог против пречека не влияют — смотрим
+    // только то, что убрали после того, как гость увидел сумму.
+    const firstPreT = o.preTimes[0] || '';
+    const removedAfterPre = [...delPrinted, ...delNew].some((x) => x.sum > 0 && firstPreT && x.time >= firstPreT);
+    const serviceRemoved = closedLower && ratio >= 1.09 && ratio <= 1.16 && !removedAfterPre;
     if (cancels.length && serviceRemoved) {
       // Обслуживание в iiko привязано к столу: перенос на стол «с собой»
       // снимает 13% сам. Честный случай — гость берёт навынос и платит сразу;
@@ -312,7 +376,9 @@ export function buildCashAudit(
       const noWo = delPrinted.filter(isNoWriteoff);
       if (noWo.length) {
         flags.push('Удалены приготовленные блюда без списания');
-        bump(cancels.length ? 'high' : 'medium');
+        // Высокий — только если гость видел счёт и итог стал меньше; если сумма
+        // та же (блюдо заменили), это просто отказ.
+        bump(cancels.length && maxPre - o.paid > 1 && !deleted && noWo.some((x) => firstPreT && x.time >= firstPreT) ? 'high' : 'medium');
       } else {
         flags.push('Удалены приготовленные блюда (со списанием)');
         bump('low');
@@ -332,6 +398,7 @@ export function buildCashAudit(
       orderId: o.orderId, orderNum: o.orderNum, table: o.table, openTime: o.openTime, waiter: o.waiter,
       maxPrecheque: maxPre, paid: o.paid, paidCash: o.paidCash, payments: o.payments, cashier: o.cashier,
       loss: Math.round(loss), steps: o.steps, flags, risk,
+      story: orderStory(o, maxPre, !!deleted, Math.round(loss)),
     });
   }
 
@@ -541,6 +608,7 @@ export function buildReturns(events: IikoEvent[], names: Map<string, string>, pa
       paidAt: orig?.date || '', returnedAt: r.date, hoursAfterPay: Math.round(hours * 10) / 10,
       sum, before, newNum, newPaidAt: next?.date || '', newSum, after,
       cashToCard, fiscalToNon, loss: Math.round(loss), dishes: a.dishes || '', comment: a.comment || '', flags, risk,
+      story: returnStory({ orderNum: String(num(a.orderNum)), user: who(a.user), paidAt: orig?.date || '', returnedAt: r.date, sum, before, newNum, next: !!next, newSum, after, removed: removedInNew.map((e) => e.attrs.dishes).filter(Boolean).join('; ') || removedDishes.join('; '), hours }),
     });
   }
   const rank: Record<Risk, number> = { high: 0, medium: 1, low: 2 };

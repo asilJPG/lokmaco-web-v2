@@ -1,28 +1,35 @@
 'use client';
 
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { CashAudit, AuditOrder, AuditStep, Risk, ReturnRow, Payment } from '@/lib/cash-audit';
 
 const fmt = (n: number) => Math.round(n).toLocaleString('ru-RU');
-const time = (iso: string) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)} ${iso.slice(11, 16)}` : '');
+const day = (iso: string) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '');
+const hm = (iso: string) => iso.slice(11, 16);
 
-const RISK: Record<Risk, { text: string; color: string; bg: string }> = {
-  high: { text: 'Высокий', color: 'var(--danger)', bg: 'rgba(220,38,38,0.08)' },
-  medium: { text: 'Средний', color: '#d97706', bg: 'rgba(217,119,6,0.07)' },
-  low: { text: 'Низкий', color: 'var(--text-muted, #6b7280)', bg: 'transparent' },
+/** Слова для руководителя, а не для айтишника. */
+const RISK: Record<Risk, { text: string; color: string; bg: string; border: string }> = {
+  high: { text: 'Проверить', color: 'var(--danger)', bg: 'rgba(220,38,38,0.07)', border: 'var(--danger)' },
+  medium: { text: 'Посмотреть', color: '#d97706', bg: 'rgba(217,119,6,0.06)', border: '#d97706' },
+  low: { text: 'Похоже на норму', color: 'var(--text-muted, #6b7280)', bg: 'transparent', border: 'var(--border)' },
 };
 
 const STEP: Record<AuditStep['kind'], string> = {
-  cancel_precheque: 'Отмена пречека',
-  deleted_printed: 'Удалено приготовленное',
-  deleted_new: 'Удалено (не напечатано)',
-  order_deleted: 'Заказ удалён',
-  returned: 'Возврат чека',
-  moved: 'Перенос на другой стол',
+  cancel_precheque: 'Отменил счёт гостя',
+  deleted_printed: 'Удалил приготовленное',
+  deleted_new: 'Убрал из заказа',
+  order_deleted: 'Удалил заказ',
+  returned: 'Возврат',
+  moved: 'Перенёс на другой стол',
 };
 
-const th: React.CSSProperties = { textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' };
+const th: React.CSSProperties = { textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap', fontWeight: 500, opacity: 0.7 };
 const td: React.CSSProperties = { padding: '6px 8px', borderBottom: '1px solid var(--border)', verticalAlign: 'top' };
+
+/** Заказ и возврат — в одном списке: руководителю важно «что случилось», а не тип события. */
+type Case =
+  | { kind: 'order'; key: string; when: string; num: string; who: string; risk: Risk; loss: number; story: string; o: AuditOrder }
+  | { kind: 'return'; key: string; when: string; num: string; who: string; risk: Risk; loss: number; story: string; r: ReturnRow };
 
 export function CashAuditTab({ from, to }: { from: string; to: string }) {
   const [data, setData] = useState<CashAudit | null>(null);
@@ -48,187 +55,169 @@ export function CashAuditTab({ from, to }: { from: string; to: string }) {
     return () => { cancelled = true; };
   }, [from, to]);
 
+  const cases = useMemo<Case[]>(() => {
+    if (!data) return [];
+    const list: Case[] = [
+      ...data.orders.map((o): Case => ({
+        kind: 'order', key: 'o' + o.orderId, when: o.steps.find((s) => s.kind !== 'deleted_new')?.time || o.openTime,
+        num: o.orderNum, who: o.steps.find((s) => s.kind !== 'deleted_new' && s.user)?.user || o.cashier,
+        risk: o.risk, loss: o.loss, story: o.story, o,
+      })),
+      ...data.returns.map((r): Case => ({
+        kind: 'return', key: 'r' + r.orderId + r.returnedAt, when: r.returnedAt, num: r.orderNum, who: r.user,
+        risk: r.risk, loss: r.loss, story: r.story, r,
+      })),
+    ];
+    const rank: Record<Risk, number> = { high: 0, medium: 1, low: 2 };
+    return list.sort((a, b) => rank[a.risk] - rank[b.risk] || b.loss - a.loss || b.when.localeCompare(a.when));
+  }, [data]);
+
   if (loading) return <div className="card" style={{ padding: 16 }}>Читаю журнал кассы iiko…</div>;
   if (error) return <div className="banner banner--warn">{error}</div>;
   if (!data) return null;
 
   const level: Record<Risk, number> = { high: 3, medium: 2, low: 1 };
-  const orders = data.orders.filter((o) =>
-    level[o.risk] >= level[minRisk] && (!who || o.steps.some((s) => s.user === who) || o.cashier === who));
+  const shown = cases.filter((c) => level[c.risk] >= level[minRisk] && (!who || c.who === who));
+  const check = cases.filter((c) => c.risk === 'high');
+  const look = cases.filter((c) => c.risk === 'medium');
+  const sumAt = (l: Case[]) => l.reduce((s, c) => s + c.loss, 0);
 
   return (
     <div className="grid">
-      <div className="field__hint">
-        Журнал событий кассы iiko: отмены пречека, удаления блюд и заказов, возвраты. «Потеря» — насколько итог
-        меньше суммы, которую гость видел в пречеке. Высокий риск: заказ удалён после пречека или после отмены
-        пречека и удаления блюд закрыт дешевле за наличные.
-      </div>
+      <section className="card" style={{ padding: 16 }}>
+        <div className="card__title"><span className="card__title-text">Как читать</span></div>
+        <div style={{ fontSize: 14, lineHeight: 1.6 }}>
+          Здесь заказы, где после выдачи счёта гостю что-то отменяли, удаляли или возвращали деньги.
+          Под каждым — что произошло, простыми словами, и <b>разница</b>: на сколько в кассу пришло меньше, чем было в счёте гостя.
+          <br />
+          <b style={{ color: RISK.high.color }}>Проверить</b> — деньги могли уйти мимо кассы: пересмотрите камеру на это время и спросите кассира.
+          {' '}<b style={{ color: RISK.medium.color }}>Посмотреть</b> — может быть честно (отказ гостя, «с собой»), но лучше уточнить.
+          {' '}Остальное — обычные исправления, они в «Все».
+        </div>
+      </section>
 
       <div className="stat-grid">
-        <div className="stat-card"><div className="stat-card__label">Высокий риск</div>
-          <div className="stat-card__value" style={{ color: data.totals.high ? 'var(--danger)' : 'var(--success)' }}>{data.totals.high}</div></div>
-        <div className="stat-card"><div className="stat-card__label">Потеря против пречека</div>
-          <div className="stat-card__value">{fmt(data.totals.loss)}</div></div>
-        <div className="stat-card"><div className="stat-card__label">Удалено приготовленного без списания</div>
-          <div className="stat-card__value">{fmt(data.totals.deletedNoWriteoff)}</div></div>
-        <div className="stat-card"><div className="stat-card__label">Отмен пречека</div>
-          <div className="stat-card__value">{data.totals.cancels}</div></div>
-        <div className="stat-card"><div className="stat-card__label">Возвратов оплаченных (опасных)</div>
-          <div className="stat-card__value" style={{ color: data.totals.returnsHigh ? 'var(--danger)' : undefined }}>{data.totals.returns} ({data.totals.returnsHigh})</div></div>
-        <div className="stat-card"><div className="stat-card__label">Наличные → безнал (справочно)</div>
-          <div className="stat-card__value">{fmt(data.totals.cashToCard)}</div></div>
+        <div className="stat-card"><div className="stat-card__label">Проверить</div>
+          <div className="stat-card__value" style={{ color: check.length ? 'var(--danger)' : 'var(--success)' }}>{check.length}</div>
+          <div style={{ fontSize: 12, opacity: 0.7, marginTop: 2 }}>разница {fmt(sumAt(check))}</div></div>
+        <div className="stat-card"><div className="stat-card__label">Посмотреть</div>
+          <div className="stat-card__value" style={{ color: look.length ? '#d97706' : undefined }}>{look.length}</div>
+          <div style={{ fontSize: 12, opacity: 0.7, marginTop: 2 }}>разница {fmt(sumAt(look))}</div></div>
+        <div className="stat-card"><div className="stat-card__label">Удалено готовых блюд без списания</div>
+          <div className="stat-card__value">{fmt(data.totals.deletedNoWriteoff)}</div>
+          <div style={{ fontSize: 12, opacity: 0.7, marginTop: 2 }}>еда приготовлена, денег и списания нет</div></div>
+        <div className="stat-card"><div className="stat-card__label">Счёт гостю отменяли</div>
+          <div className="stat-card__value">{data.totals.cancels} раз</div></div>
       </div>
 
       {data.byEmployee.length > 0 && (
         <section className="card" style={{ padding: 16, overflowX: 'auto' }}>
-          <div className="card__title"><span className="card__title-text">Кто нажимал</span></div>
+          <div className="card__title"><span className="card__title-text">Кто это делал</span></div>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
             <thead><tr>
-              <th style={th}>Сотрудник</th><th style={th}>Заказов</th><th style={th}>Высокий риск</th>
-              <th style={th}>Потеря</th><th style={th}>Удалил без списания</th>
+              <th style={th}>Сотрудник</th><th style={th}>Случаев</th><th style={th}>Из них «проверить»</th><th style={th}>Разница</th>
             </tr></thead>
             <tbody>
               {data.byEmployee.map((e) => (
-                <tr key={e.name} style={{ cursor: 'pointer', background: who === e.name ? 'var(--surface-2, rgba(0,0,0,0.04))' : undefined }}
+                <tr key={e.name} style={{ cursor: 'pointer', background: who === e.name ? 'rgba(127,127,127,0.12)' : undefined }}
                   onClick={() => setWho(who === e.name ? '' : e.name)}>
                   <td style={td}>{e.name}</td><td style={td}>{e.orders}</td>
                   <td style={{ ...td, color: e.high ? 'var(--danger)' : undefined, fontWeight: e.high ? 600 : undefined }}>{e.high}</td>
-                  <td style={td}>{fmt(e.loss)}</td><td style={td}>{fmt(e.deletedSum)}</td>
+                  <td style={td}>{fmt(e.loss)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <div className="field__hint" style={{ marginTop: 6 }}>Нажми на сотрудника, чтобы оставить только его заказы.</div>
+          <div className="field__hint" style={{ marginTop: 6 }}>Нажмите на сотрудника — останутся только его случаи.</div>
         </section>
       )}
 
-      <ReturnsTable rows={data.returns.filter((r) => level[r.risk] >= level[minRisk] && (!who || r.user === who))} />
-
-      <section className="card" style={{ padding: 16, overflowX: 'auto' }}>
-        <div className="card__title" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span className="card__title-text">Отмены и удаления{who ? ` · ${who}` : ''}</span>
+      <section className="card" style={{ padding: 16 }}>
+        <div className="card__title" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}>
+          <span className="card__title-text">Случаи{who ? ` · ${who}` : ''} ({shown.length})</span>
           <div className="segmented">
             {(['high', 'medium', 'low'] as Risk[]).map((r) => (
               <button key={r} type="button" className="segmented__item" aria-selected={minRisk === r} onClick={() => setMinRisk(r)}>
-                {r === 'high' ? 'Только высокий' : r === 'medium' ? 'Средний и выше' : 'Все'}
+                {r === 'high' ? 'Проверить' : r === 'medium' ? 'Проверить и посмотреть' : 'Все'}
               </button>
             ))}
           </div>
         </div>
-        {orders.length === 0 ? <div className="empty-state">Ничего подозрительного 👍</div> : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-            <thead><tr>
-              <th style={th}>Когда</th><th style={th}>Чек / стол</th><th style={th}>Что случилось</th>
-              <th style={th}>Пречек</th><th style={th}>Оплачено</th><th style={th}>Потеря</th><th style={th}>Риск</th>
-            </tr></thead>
-            <tbody>
-              {orders.map((o) => <OrderRow key={o.orderId} o={o} open={open === o.orderId} toggle={() => setOpen(open === o.orderId ? null : o.orderId)} />)}
-            </tbody>
-          </table>
+
+        {shown.length === 0 ? <div className="empty-state">Ничего подозрительного 👍</div> : (
+          <div style={{ display: 'grid', gap: 10 }}>
+            {shown.map((c) => {
+              const k = RISK[c.risk];
+              const isOpen = open === c.key;
+              return (
+                <div key={c.key} style={{ borderLeft: `4px solid ${k.border}`, background: k.bg, borderRadius: 8, padding: '10px 12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'baseline' }}>
+                    <div style={{ fontWeight: 600 }}>
+                      {day(c.when)} в {hm(c.when)} · чек №{c.num}
+                      {c.kind === 'return' && <span style={{ fontWeight: 400, opacity: 0.7 }}> · возврат денег</span>}
+                      <span style={{ color: k.color, marginLeft: 10 }}>{k.text}</span>
+                    </div>
+                    <div style={{ fontSize: 18, fontWeight: 700, color: c.loss ? k.color : undefined }}>
+                      {c.loss ? `−${fmt(c.loss)}` : 'сумма та же'}
+                    </div>
+                  </div>
+                  <div style={{ marginTop: 6, fontSize: 14, lineHeight: 1.55 }}>{c.story}</div>
+                  <button type="button" className="btn btn--ghost btn--sm" style={{ marginTop: 6, padding: '2px 0' }}
+                    onClick={() => setOpen(isOpen ? null : c.key)}>
+                    {isOpen ? 'Скрыть подробности ▴' : 'Подробно по минутам ▾'}
+                  </button>
+                  {isOpen && (c.kind === 'order' ? <OrderDetails o={c.o} /> : <ReturnDetails r={c.r} />)}
+                </div>
+              );
+            })}
+          </div>
         )}
       </section>
     </div>
   );
 }
 
-function OrderRow({ o, open, toggle }: { o: AuditOrder; open: boolean; toggle: () => void }) {
-  const r = RISK[o.risk];
+function OrderDetails({ o }: { o: AuditOrder }) {
   return (
-    <Fragment>
-      <tr onClick={toggle} style={{ cursor: 'pointer', background: r.bg }}>
-        <td style={{ ...td, whiteSpace: 'nowrap' }}>{time(o.openTime)}</td>
-        <td style={td}>№{o.orderNum} · стол {o.table}<div style={{ fontSize: 12, opacity: 0.7 }}>{o.waiter}</div></td>
-        <td style={td}>{o.flags.join(' · ')}
-          {(() => {
-            const notes = o.steps.filter((x) => x.comment || x.dishes).filter((x) => x.kind !== 'order_deleted');
-            return notes.length > 0 && (
-              <div style={{ fontSize: 12, opacity: 0.8, marginTop: 2 }}>
-                {notes.map((x, i) => <div key={i}>{x.dishes && `${x.dishes}`}{x.comment && <b> — «{x.comment}»</b>}</div>)}
-              </div>
-            );
-          })()}
-        </td>
-        <td style={td}>{o.maxPrecheque ? fmt(o.maxPrecheque) : '—'}</td>
-        <td style={td}>{o.paid ? fmt(o.paid) : '—'}{o.paidCash > 0 && <div style={{ fontSize: 12, opacity: 0.7 }}>нал {fmt(o.paidCash)}</div>}</td>
-        <td style={{ ...td, fontWeight: o.loss ? 600 : undefined }}>{o.loss ? fmt(o.loss) : '—'}</td>
-        <td style={{ ...td, color: r.color, fontWeight: 600 }}>{r.text} {open ? '▴' : '▾'}</td>
-      </tr>
-      {open && (
-        <tr><td colSpan={7} style={{ ...td, background: 'var(--surface-2, rgba(0,0,0,0.03))' }}>
-          {o.payments && <div style={{ marginBottom: 6 }}>Оплата: {o.payments}{o.cashier ? ` · кассир ${o.cashier}` : ''}</div>}
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead><tr>
-              <th style={th}>Время</th><th style={th}>Действие</th><th style={th}>Этап</th><th style={th}>Блюда</th>
-              <th style={th}>Сумма</th><th style={th}>Причина</th><th style={th}>Комментарий</th><th style={th}>Кто / чей PIN</th>
-            </tr></thead>
-            <tbody>
-              {o.steps.map((s, i) => (
-                <tr key={i}>
-                  <td style={{ ...td, whiteSpace: 'nowrap' }}>{s.time.slice(11, 19)}</td>
-                  <td style={td}>{STEP[s.kind]}{(s.kind === 'deleted_printed' || s.kind === 'deleted_new') && (s.withWriteoff ? ' (со списанием)' : ' (без списания)')}</td>
-                  <td style={{ ...td, color: /гость видел счёт|после оплаты/.test(s.stage) ? 'var(--danger)' : undefined }}>{s.stage}</td>
-                  <td style={td}>{s.dishes}</td>
-                  <td style={td}>{s.sum ? fmt(s.sum) : ''}</td>
-                  <td style={td}>{s.reason}</td>
-                  <td style={{ ...td, fontWeight: s.comment ? 600 : undefined }}>{s.comment || '—'}</td>
-                  <td style={td}>{s.user}{s.auth && s.auth !== s.user ? ` (PIN: ${s.auth})` : ''}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </td></tr>
-      )}
-    </Fragment>
+    <div style={{ marginTop: 8, overflowX: 'auto' }}>
+      <div style={{ fontSize: 13, marginBottom: 6, opacity: 0.8 }}>
+        Стол {o.table} · официант {o.waiter || '—'}{o.payments ? ` · оплата: ${o.payments}` : ''}{o.cashier ? ` · кассир ${o.cashier}` : ''}
+      </div>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+        <thead><tr>
+          <th style={th}>Время</th><th style={th}>Что сделал</th><th style={th}>Когда по ходу заказа</th><th style={th}>Блюда</th>
+          <th style={th}>Сумма</th><th style={th}>Комментарий</th><th style={th}>Кто / чей PIN</th>
+        </tr></thead>
+        <tbody>
+          {o.steps.map((s, i) => (
+            <tr key={i}>
+              <td style={{ ...td, whiteSpace: 'nowrap' }}>{s.time.slice(11, 19)}</td>
+              <td style={td}>{STEP[s.kind]}{(s.kind === 'deleted_printed' || s.kind === 'deleted_new') && (s.withWriteoff ? ' (списано)' : ' (не списано)')}</td>
+              <td style={{ ...td, color: /гость видел счёт|после оплаты/.test(s.stage) ? 'var(--danger)' : undefined }}>{s.stage}</td>
+              <td style={td}>{s.dishes}</td>
+              <td style={td}>{s.sum ? fmt(s.sum) : ''}</td>
+              <td style={{ ...td, fontWeight: s.comment ? 600 : undefined }}>{s.comment || '—'}</td>
+              <td style={td}>{s.user}{s.auth && s.auth !== s.user ? ` (PIN: ${s.auth})` : ''}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
 const pays = (p: Payment[]) => (p.length ? p.map((x) => `${x.type} ${fmt(x.amount)}`).join(' + ') : '—');
 
-function ReturnsTable({ rows }: { rows: ReturnRow[] }) {
-  const [open, setOpen] = useState<string | null>(null);
+function ReturnDetails({ r }: { r: ReturnRow }) {
   return (
-    <section className="card" style={{ padding: 16, overflowX: 'auto' }}>
-      <div className="card__title"><span className="card__title-text">Оплачено → возврат</span></div>
-      <div className="field__hint" style={{ marginBottom: 8 }}>
-        Чек оплатили, потом сделали возврат и пробили заново под новым номером. Риск — только если из кассы ушли
-        деньги: не перевыставили, не оплатили, оплатили дешевле или удалили блюда. Смена способа оплаты при той же
-        сумме — просто пометка (видна в «Все»).
-      </div>
-      {rows.length === 0 ? <div className="empty-state">Нет</div> : (
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-          <thead><tr>
-            <th style={th}>Оплачен</th><th style={th}>Возврат</th><th style={th}>Чек</th><th style={th}>Было</th>
-            <th style={th}>Стало</th><th style={th}>Что не так</th><th style={th}>Потеря</th><th style={th}>Риск</th>
-          </tr></thead>
-          <tbody>
-            {rows.map((r) => {
-              const k = RISK[r.risk];
-              const isOpen = open === r.orderId;
-              return (
-                <Fragment key={r.orderId + r.returnedAt}>
-                  <tr style={{ background: k.bg, cursor: 'pointer' }} onClick={() => setOpen(isOpen ? null : r.orderId)}>
-                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{time(r.paidAt) || '—'}</td>
-                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{time(r.returnedAt)}<div style={{ fontSize: 12, opacity: 0.7 }}>{r.user}</div></td>
-                    <td style={td}>№{r.orderNum} → {r.newNum ? `№${r.newNum}` : '—'}<div style={{ fontSize: 12, opacity: 0.7 }}>стол {r.table} · {r.waiter}</div></td>
-                    <td style={td}>{fmt(r.sum)}<div style={{ fontSize: 12, opacity: 0.7 }}>{pays(r.before)}</div></td>
-                    <td style={td}>{r.newSum ? fmt(r.newSum) : '—'}<div style={{ fontSize: 12, opacity: 0.7 }}>{pays(r.after)}</div></td>
-                    <td style={td}>{r.flags.join(' · ')}</td>
-                    <td style={{ ...td, fontWeight: r.loss ? 600 : undefined }}>{r.loss ? fmt(r.loss) : '—'}</td>
-                    <td style={{ ...td, color: k.color, fontWeight: 600 }}>{k.text} {isOpen ? '▴' : '▾'}</td>
-                  </tr>
-                  {isOpen && (
-                    <tr><td colSpan={8} style={{ ...td, background: 'var(--surface-2, rgba(0,0,0,0.03))', fontSize: 13 }}>
-                      <div>Блюда: {r.dishes || '—'}</div>
-                      <div>Комментарий: <b>{r.comment || '—'}</b></div>
-                      <div>Оплата: {time(r.paidAt) || 'не в периоде'} · возврат {time(r.returnedAt)}{r.hoursAfterPay ? ` (через ${r.hoursAfterPay} ч)` : ''} · новый чек {r.newPaidAt ? time(r.newPaidAt) : 'не оплачен'}</div>
-                    </td></tr>
-                  )}
-                </Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-    </section>
+    <div style={{ marginTop: 8, fontSize: 13, lineHeight: 1.6 }}>
+      <div>Стол {r.table} · официант {r.waiter || '—'}</div>
+      <div>Оплачен: {r.paidAt ? `${day(r.paidAt)} ${hm(r.paidAt)}` : 'раньше периода'} — {fmt(r.sum)} ({pays(r.before)})</div>
+      <div>Возврат: {day(r.returnedAt)} {hm(r.returnedAt)} — {r.user}</div>
+      <div>Новый чек: {r.newNum ? `№${r.newNum}` : 'не создан'}{r.newPaidAt ? ` — ${fmt(r.newSum)} (${pays(r.after)})` : r.newNum ? ' — не оплачен' : ''}</div>
+      <div>Блюда: {r.dishes || '—'}</div>
+      <div>Комментарий: <b>{r.comment || '—'}</b></div>
+      {r.flags.length > 0 && <div style={{ opacity: 0.7 }}>Пометки: {r.flags.join(' · ')}</div>}
+    </div>
   );
 }
