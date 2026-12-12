@@ -2,13 +2,11 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { EXPENSE_CATEGORIES, categoryById } from '@/lib/expense-categories';
 
 export function AdminExpenseForm({ defaultDate, defaultFilialId }: { defaultDate: string; defaultFilialId: number }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [date, setDate] = useState(defaultDate);
-  const [category, setCategory] = useState('salary');
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
@@ -22,8 +20,7 @@ export function AdminExpenseForm({ defaultDate, defaultFilialId }: { defaultDate
       const res = await fetch('/api/admin-expense', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        // Название собираем из статьи и описания — чтобы список читался одинаково.
-        body: JSON.stringify({ date, category, name: name.trim() ? `${categoryById(category).title} · ${name.trim()}` : categoryById(category).title, amount: Number(amount), filialId: defaultFilialId }),
+        body: JSON.stringify({ date, name, amount: Number(amount), filialId: defaultFilialId }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -59,14 +56,8 @@ export function AdminExpenseForm({ defaultDate, defaultFilialId }: { defaultDate
           <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} />
         </div>
         <div className="field">
-          <label className="field__label">Статья</label>
-          <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
-            {EXPENSE_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-          </select>
-        </div>
-        <div className="field">
-          <label className="field__label">За что</label>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={categoryById(category).hint} />
+          <label className="field__label">Название</label>
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="ЗП, аренда, бозорлик…" />
         </div>
         <div className="field">
           <label className="field__label">Сумма</label>
@@ -77,7 +68,7 @@ export function AdminExpenseForm({ defaultDate, defaultFilialId }: { defaultDate
         </div>
       </div>
       {err && <div className="banner banner--error" style={{ marginTop: 12 }}>{err}</div>}
-      <button type="submit" className="btn btn--primary" disabled={busy || !amount || (category === 'other' && !name.trim())} style={{ marginTop: 12 }}>
+      <button type="submit" className="btn btn--primary" disabled={busy || !name || !amount} style={{ marginTop: 12 }}>
         {busy ? 'Сохранение…' : 'Сохранить'}
       </button>
     </form>
