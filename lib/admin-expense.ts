@@ -5,6 +5,8 @@ export type AdminExpense = {
   id: number;
   date: string;
   name: string;
+  /** Статья, если её выбрали при вводе; у старых записей — null (определяем по названию). */
+  category: string | null;
   amount: number;
   userName: string | null;
   createdAt: Date;
@@ -19,6 +21,7 @@ export async function listAdminExpenses(filialIds: number[], from: string, to: s
       id: schema.botActions.id,
       date: dateExpr,
       name: sql<string>`${schema.botActions.details}->>'name'`,
+      category: sql<string | null>`${schema.botActions.details}->>'category'`,
       amount: sql<string>`${schema.botActions.details}->>'amount'`,
       userName: schema.botActions.userName,
       createdAt: schema.botActions.createdAt,
@@ -37,6 +40,7 @@ export async function listAdminExpenses(filialIds: number[], from: string, to: s
     id: r.id,
     date: r.date,
     name: r.name || 'Расход',
+    category: r.category || null,
     amount: Number(r.amount) || 0,
     userName: r.userName,
     createdAt: r.createdAt,
@@ -47,6 +51,7 @@ export async function createAdminExpense(input: {
   filialId: number;
   date: string;
   name: string;
+  category?: string;
   amount: number;
   userId: number;
   userName: string;
@@ -62,6 +67,7 @@ export async function createAdminExpense(input: {
     createdAt,
     details: {
       name: input.name,
+      ...(input.category ? { category: input.category } : {}),
       amount: input.amount,
       selected_date: input.date,
     },

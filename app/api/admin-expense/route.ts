@@ -1,6 +1,7 @@
 import { requireSession } from '@/lib/auth-session';
 import { createAdminExpense, deleteAdminExpense } from '@/lib/admin-expense';
 import { getUserFilialIds } from '@/lib/current-filial';
+import { EXPENSE_CATEGORIES } from '@/lib/expense-categories';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,7 +26,8 @@ export async function POST(req: Request) {
   const result = await createAdminExpense({
     filialId,
     date: String(body.date),
-    name: String(body.name),
+    name: String(body.name).trim(),
+    category: EXPENSE_CATEGORIES.some((c) => c.id === body.category) ? String(body.category) : undefined,
     amount,
     userId: session.id,
     userName: session.name,

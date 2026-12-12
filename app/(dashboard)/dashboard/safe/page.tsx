@@ -10,6 +10,8 @@ import { PeriodPicker } from '@/components/period-picker';
 import { AdminExpenseForm, DeleteExpenseButton } from '@/components/admin-expense-form';
 import { SafeRecountButton, DeleteSafeAuditButton } from '@/components/safe-recount-modal';
 import { StackTable } from '@/components/stack-table';
+import { describeExpense } from '@/lib/expense-categories';
+import { checkExpensesInIiko, type IikoCheck } from '@/lib/safe-iiko-check';
 
 export const metadata = { title: 'Сейф' };
 export const dynamic = 'force-dynamic';
@@ -28,6 +30,12 @@ export default async function SafePage({ searchParams }: { searchParams: { [k: s
   ]);
   const canEdit = ['admin', 'director'].includes((session?.role || '').split(':')[0]);
   const primaryFilial = filialIds[0] || 0;
+  // Сверка с iiko — только для одного филиала: акты у каждого свои.
+  const iiko = filialIds.length === 1
+    ? await checkExpensesInIiko(primaryFilial, expenses)
+    : { checks: new Map<number, IikoCheck>(), error: 'Сверка с iiko — выберите один филиал' };
+  const iikoMissing = expenses.filter((e) => iiko.checks.get(e.id)?.status === 'missing');
+  const iikoDiff = expenses.filter((e) => iiko.checks.get(e.id)?.status === 'diff');
 
   return (
     <div className="grid">
@@ -62,6 +70,22 @@ export default async function SafePage({ searchParams }: { searchParams: { [k: s
 
       <section className="card">
         <div className="card__title"><span className="card__title-text">🏦 Расходы из сейфа за период</span></div>
+        {expenses.length > 0 && (
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10 }}>
+            {iiko.error ? `Сверка с iiko не выполнена: ${iiko.error}` : (
+              <>
+                Сверка с iiko (акты услуг по счетам расходов):{' '}
+                {iikoMissing.length === 0 && iikoDiff.length === 0 ? 'всё внесено ✓' : (
+                  <>
+                    {iikoMissing.length > 0 && <b style={{ color: 'var(--danger)' }}>не найдено {iikoMissing.length} на {fmtMoney(iikoMissing.reduce((s, e) => s + e.amount, 0))} сум</b>}
+                    {iikoMissing.length > 0 && iikoDiff.length > 0 && ' · '}
+                    {iikoDiff.length > 0 && <b>сумма отличается у {iikoDiff.length}</b>}
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
         {expenses.length === 0 ? (
           <div className="empty-state">За период расходов нет</div>
         ) : (
@@ -70,22 +94,29 @@ export default async function SafePage({ searchParams }: { searchParams: { [k: s
               <thead>
                 <tr style={{ color: 'var(--text-muted)', fontSize: 11, textTransform: 'uppercase' }}>
                   <th style={{ padding: '10px 8px', textAlign: 'left', borderBottom: '1px solid var(--border)' }}>Дата</th>
-                  <th style={{ padding: '10px 8px', textAlign: 'left', borderBottom: '1px solid var(--border)' }}>Название</th>
-                  <th style={{ padding: '10px 8px', textAlign: 'left', borderBottom: '1px solid var(--border)' }}>Кто</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'left', borderBottom: '1px solid var(--border)' }}>Статья</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'left', borderBottom: '1px solid var(--border)' }}>За что</th>
                   <th style={{ padding: '10px 8px', textAlign: 'right', borderBottom: '1px solid var(--border)' }}>Сумма</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'left', borderBottom: '1px solid var(--border)' }}>В iiko</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'left', borderBottom: '1px solid var(--border)' }}>Кто</th>
                   {canEdit && <th style={{ padding: '10px 8px', width: 40, borderBottom: '1px solid var(--border)' }}></th>}
                 </tr>
               </thead>
               <tbody>
-                {expenses.map((e) => (
-                  <tr key={e.id}>
-                    <td style={{ padding: '8px', borderBottom: '1px solid var(--border)' }}>{fmtDate(e.date)}</td>
-                    <td style={{ padding: '8px', borderBottom: '1px solid var(--border)' }}>{e.name}</td>
-                    <td style={{ padding: '8px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)' }}>{e.userName || '—'}</td>
-                    <td style={{ padding: '8px', textAlign: 'right', borderBottom: '1px solid var(--border)', fontVariantNumeric: 'tabular-nums', color: 'var(--danger)', fontWeight: 600 }}>{fmtMoney(e.amount)}</td>
-                    {canEdit && <td style={{ padding: '8px', borderBottom: '1px solid var(--border)' }}><DeleteExpenseButton id={e.id} /></td>}
-                  </tr>
-                ))}
+                {expenses.map((e) => {
+                  const x = describeExpense(e.name, e.category);
+                  return (
+                    <tr key={e.id}>
+                      <td style={{ padding: '8px', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' }}>{fmtDate(e.date)}</td>
+                      <td style={{ padding: '8px', borderBottom: '1px solid var(--border)', fontWeight: 600, whiteSpace: 'nowrap' }}>{x.title}</td>
+                      <td style={{ padding: '8px', borderBottom: '1px solid var(--border)' }} title={e.name}>{x.detail || '—'}</td>
+                      <td style={{ padding: '8px', textAlign: 'right', borderBottom: '1px solid var(--border)', fontVariantNumeric: 'tabular-nums', fontWeight: 600, whiteSpace: 'nowrap' }}>{fmtMoney(e.amount)}</td>
+                      <td style={{ padding: '8px', borderBottom: '1px solid var(--border)' }}><IikoMark check={iiko.checks.get(e.id)} /></td>
+                      <td style={{ padding: '8px', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)' }}>{e.userName || '—'}</td>
+                      {canEdit && <td style={{ padding: '8px', borderBottom: '1px solid var(--border)' }}><DeleteExpenseButton id={e.id} /></td>}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </StackTable>
@@ -174,4 +205,25 @@ export default async function SafePage({ searchParams }: { searchParams: { [k: s
       </section>
     </div>
   );
+}
+
+/** Отметка сверки: где этот расход в iiko. */
+function IikoMark({ check }: { check?: IikoCheck }) {
+  if (!check) return <span style={{ color: 'var(--text-muted)' }}>—</span>;
+  const doc = 'doc' in check ? `№${check.doc.doc} от ${fmtDate(check.doc.date)} · ${check.doc.account}` : '';
+  switch (check.status) {
+    case 'found':
+      return <span title={doc}>✓ <span style={{ color: 'var(--text-muted)' }}>{doc}</span></span>;
+    case 'diff':
+      return (
+        <span title={doc}>
+          ≈ в iiko {fmtMoney(check.doc.amount)} ({check.diff > 0 ? '+' : '−'}{fmtMoney(Math.abs(check.diff))})
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{doc}</div>
+        </span>
+      );
+    case 'missing':
+      return <b style={{ color: 'var(--danger)' }}>не найдено</b>;
+    case 'skip':
+      return <span style={{ color: 'var(--text-muted)' }}>{check.reason}</span>;
+  }
 }
