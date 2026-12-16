@@ -2,20 +2,21 @@ import { db, schema } from '@/db/client';
 import { and, eq, gte, lte, desc, sql } from 'drizzle-orm';
 import { getCurrentFilialIds } from '@/lib/current-filial';
 import { presetPeriod, todayTashkent } from '@/lib/period';
+import { checkAnonBookingLimit, forbiddenFilial, getBookingViewer, isSameOrigin, unauthorized } from '@/lib/bookings-auth';
 
 export const dynamic = 'force-dynamic';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-};
+// Брони — данные гостей: никаких запросов с чужих сайтов (раньше был CORS *).
+const CORS_HEADERS: Record<string, string> = {};
 
 export async function OPTIONS() {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
 
 export async function GET(req: Request) {
+  // Список броней с именами и телефонами — только с сессией и в своих филиалах.
+  const viewer = await getBookingViewer();
+  if (!viewer) return unauthorized();
   try {
     const url = new URL(req.url);
     const preset = url.searchParams.get('preset') || '30d';
@@ -32,7 +33,8 @@ export async function GET(req: Request) {
     }
 
     const filialIds = await getCurrentFilialIds();
-    const effectiveFilialId = filialParam ? Number(filialParam) : filialIds[0] || 1;
+    const effectiveFilialId = filialParam ? Number(filialParam) : filialIds[0] || viewer.filialIds[0];
+    if (!effectiveFilialId || !viewer.filialIds.includes(effectiveFilialId)) return forbiddenFilial();
 
     // 1. Список бронирований
     const conditions = [
@@ -207,10 +209,24 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  // Форма /booking открыта без входа (сотрудники со смартфона), поэтому
+  // анонимную запись не запрещаем, но: только со своего сайта и с лимитом.
+  const viewer = await getBookingViewer();
+  if (!viewer) {
+    if (!isSameOrigin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 });
+    const limited = await checkAnonBookingLimit(req);
+    if (limited) return limited;
+  }
   try {
     const body = await req.json();
 
     const filialId = Number(body?.filialId) || 1;
+    const [f] = await db.select({ id: schema.filials.id }).from(schema.filials).where(eq(schema.filials.id, filialId)).limit(1);
+    if (!f) return Response.json({ error: 'Неизвестный филиал' }, { status: 400 });
+    const tooLong = Object.entries(body ?? {}).find(
+      ([k, v]) => typeof v === 'string' && v.length > (k === 'notes' || k === 'specialRequests' ? 2000 : 200)
+    );
+    if (tooLong) return Response.json({ error: `Слишком длинное поле: ${tooLong[0]}` }, { status: 400 });
     const restaurantName = String(body?.restaurantName || 'The Lokmaco').trim();
     const eventDate = String(body?.eventDate || '').trim();
     const eventTime = String(body?.eventTime || '').trim();

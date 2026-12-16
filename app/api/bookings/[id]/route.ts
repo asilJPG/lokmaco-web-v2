@@ -1,13 +1,24 @@
 import { db, schema } from '@/db/client';
 import { eq } from 'drizzle-orm';
+import { forbiddenFilial, getBookingViewer, unauthorized } from '@/lib/bookings-auth';
 
 export const dynamic = 'force-dynamic';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-};
+// Брони — данные гостей: никаких запросов с чужих сайтов (раньше был CORS *).
+const CORS_HEADERS: Record<string, string> = {};
+
+/** Сессия обязательна, и бронь должна быть из филиала пользователя. */
+async function guard(id: number): Promise<Response | null> {
+  const viewer = await getBookingViewer();
+  if (!viewer) return unauthorized();
+  const [row] = await db
+    .select({ filialId: schema.banquetBookings.filialId })
+    .from(schema.banquetBookings)
+    .where(eq(schema.banquetBookings.id, id));
+  if (!row) return Response.json({ error: 'Бронь не найдена' }, { status: 404 });
+  if (!viewer.filialIds.includes(row.filialId)) return forbiddenFilial();
+  return null;
+}
 
 export async function OPTIONS() {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -17,6 +28,8 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
   try {
     const id = Number(params.id);
     if (!id || isNaN(id)) return Response.json({ error: 'Неверный ID' }, { status: 400 });
+    const denied = await guard(id);
+    if (denied) return denied;
 
     const [booking] = await db.select().from(schema.banquetBookings).where(eq(schema.banquetBookings.id, id));
     if (!booking) return Response.json({ error: 'Бронь не найдена' }, { status: 404 });
@@ -31,6 +44,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   try {
     const id = Number(params.id);
     if (!id || isNaN(id)) return Response.json({ error: 'Неверный ID' }, { status: 400 });
+    const denied = await guard(id);
+    if (denied) return denied;
 
     const body = await req.json();
     const updateData: Record<string, unknown> = {
@@ -75,6 +90,8 @@ export async function DELETE(req: Request, { params }: { params: { id: string } 
   try {
     const id = Number(params.id);
     if (!id || isNaN(id)) return Response.json({ error: 'Неверный ID' }, { status: 400 });
+    const denied = await guard(id);
+    if (denied) return denied;
 
     await db.delete(schema.banquetBookings).where(eq(schema.banquetBookings.id, id));
 

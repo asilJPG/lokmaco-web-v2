@@ -19,8 +19,8 @@ const PUBLIC_API = new Set([
   '/api/telegram/transfer-control',
   '/api/analytics/menu/track',
   '/api/menu-analytics/track',
+  // POST с формы /booking (без входа). GET и правки проверяют сессию в самой ручке.
   '/api/bookings',
-  '/api/bookings/public',
 ]);
 
 export async function middleware(req: NextRequest) {
@@ -29,7 +29,7 @@ export async function middleware(req: NextRequest) {
   if (path.startsWith('/api/')) {
     // CORS OPTIONS preflight
     if (req.method === 'OPTIONS') return NextResponse.next();
-    if (PUBLIC_API.has(path) || path.startsWith('/api/bookings/public')) return NextResponse.next();
+    if (PUBLIC_API.has(path)) return NextResponse.next();
     const session = await verifySession(req.cookies.get('session_token')?.value);
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

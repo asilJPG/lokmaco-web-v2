@@ -62,3 +62,23 @@ export async function noteLoginFailure(ip: string): Promise<void> {
 export async function clearLoginFailures(ip: string): Promise<void> {
   await db.execute(sql`delete from login_attempts where key = ${ip}`);
 }
+
+/**
+ * Общий лимит для любых анонимных действий (не входа): свой глобальный ключ,
+ * чтобы не съедать бюджет попыток логина.
+ */
+export async function checkAndCountHit(
+  key: string,
+  globalKey: string,
+  { max, globalMax }: { max: number; globalMax: number }
+): Promise<LimitVerdict> {
+  const [byKey, global] = await Promise.all([peek(key), peek(globalKey)]);
+  if (byKey && byKey.attempts >= max) {
+    return { allowed: false, retryAfterMs: byKey.resetAt.getTime() - Date.now() };
+  }
+  if (global && global.attempts >= globalMax) {
+    return { allowed: false, retryAfterMs: global.resetAt.getTime() - Date.now() };
+  }
+  await Promise.all([bump(key, WINDOW_MS), bump(globalKey, WINDOW_MS)]);
+  return { allowed: true };
+}
