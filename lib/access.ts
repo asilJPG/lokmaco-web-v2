@@ -90,13 +90,6 @@ const ACCESS: Record<Section, readonly string[] | typeof ALL> = {
   adminFilials: ['admin'],
 };
 
-/** Все роли, которые знает сайт (встречаются хоть в одном разделе). */
-export function knownRoles(): Set<string> {
-  const out = new Set<string>();
-  for (const v of Object.values(ACCESS)) if (Array.isArray(v)) v.forEach((r) => out.add(r));
-  return out;
-}
-
 /** Роль без хвоста со складом: `bar:<storeId>` → `bar`. */
 export function baseRole(role: string | null | undefined): string {
   return (role || '').split(':')[0];

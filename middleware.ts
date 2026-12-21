@@ -14,7 +14,6 @@ const PUBLIC_API = new Set([
   '/api/auth/passkey/login/options',
   '/api/auth/passkey/login/verify',
   '/api/auth/access-code',
-  '/api/sso',
   '/api/inbound/scan',
   '/api/telegram/purchases',
   '/api/telegram/transfer-control',
@@ -46,7 +45,7 @@ export async function middleware(req: NextRequest) {
 
   // ⚠️ `/tag/<код>` и `/booking` открыты без входа:
   // Сотрудники оформляют банкет по прямой ссылке со смартфона/планшета без логина.
-  if (path === '/login' || path === '/sso-error' || path === '/' || path.startsWith('/tag/') || path.startsWith('/booking') || path.startsWith('/reserve')) return NextResponse.next();
+  if (path === '/login' || path === '/' || path.startsWith('/tag/') || path.startsWith('/booking') || path.startsWith('/reserve')) return NextResponse.next();
 
   const session = await verifySession(req.cookies.get('session_token')?.value);
   if (!session) {
