@@ -19,40 +19,45 @@ export type AssetForm = {
   /**
    * Место двумя полями — так исторически.
    *
-   * `location_id` — ссылка на справочник «Места» (по нему фильтруется опись и
-   * ведётся обход), `location` — та же строка текстом: она лежит в старых
-   * записях, по ней фильтрует легаси и её же требует сервер. Поэтому при
-   * выборе места из списка текст проставляется автоматически — расходиться им
-   * нельзя.
+   * `location_id` — ссылка на справочник «Места» (по нему ведётся обход),
+   * `location` — «Где стоит» текстом, как в списке оборудования: там бывает
+   * несколько помещений через «;» с количеством в скобках.
    */
   location_id: string; location: string;
   responsible_person: string; quantity: string; initial_cost: string;
   commissioning_date: string; status: string; serial_number: string; notes: string;
+  /** Пустая цена — «без цены». */
+  unit_price: string; size: string; plan_numbers: string;
 };
 
 export function emptyForm(): AssetForm {
   return {
-    inv_number: '', name: '', category: 'Оборудование', location_id: '', location: '', responsible_person: '',
-    quantity: '1', initial_cost: '0', commissioning_date: new Date().toISOString().split('T')[0],
-    status: 'in_use', serial_number: '', notes: '',
+    inv_number: '', name: '', category: '', location_id: '', location: '', responsible_person: '',
+    quantity: '1', initial_cost: '', commissioning_date: '',
+    status: 'in_use', serial_number: '', notes: '', unit_price: '', size: '', plan_numbers: '',
   };
 }
+
+const moneyField = (v: string | null | undefined) => (v === null || v === undefined || v === '' ? '' : String(Number(v)));
 
 export function toForm(a: Asset): AssetForm {
   return {
     id: a.id,
     inv_number: a.invNumber || '',
     name: a.name || '',
-    category: a.category || 'Оборудование',
+    category: a.category || '',
     location_id: a.locationId || '',
     location: a.location || '',
     responsible_person: a.responsiblePerson || '',
     quantity: String(a.quantity ?? 1),
-    initial_cost: String(a.initialCost ?? 0),
+    initial_cost: moneyField(a.initialCost),
     commissioning_date: a.commissioningDate || '',
     status: a.status || 'in_use',
     serial_number: a.serialNumber || '',
     notes: a.notes || '',
+    unit_price: moneyField(a.unitPrice),
+    size: a.size || '',
+    plan_numbers: a.planNumbers || '',
   };
 }
 
@@ -70,124 +75,138 @@ function Overlay({ children, onClose }: { children: React.ReactNode; onClose: ()
 }
 
 /**
- * Карточка оборудования.
+ * Позиция описи.
  *
- * Полей одиннадцать, и раньше все одиннадцать лежали в одной сетке с равным
- * весом — форма читалась как анкета. На деле правят почти всегда три вещи:
- * название, место и МОЛ. Они наверху, остальное (номер, категория, стоимость,
- * дата, серийник, примечание) — под «Подробностями»: заполняется один раз при
- * заведении, а из iiko приходит и так.
+ * Сверху — поля «Списка оборудования с планом»: категория, название, размер,
+ * кол-во, цена, сумма, где стоит, номера на плане, примечание. Номер, МОЛ,
+ * статус, дата и серийник — под «Подробностями»: их правят редко.
+ *
+ * Сумма считается сама (кол-во × цена), пока цена указана. Без цены сумма
+ * пустая — так и показывается «без цены», а не ноль.
  */
-export function AssetFormModal({ initial, locations, onSave, onClose }: {
+export function AssetFormModal({ initial, locations, categories = [], places = [], onSave, onClose }: {
   initial: AssetForm;
   locations: AssetLocation[];
+  categories?: string[];
+  places?: string[];
   onSave: (f: AssetForm) => Promise<void>;
   onClose: () => void;
 }) {
   const [form, setForm] = useState(initial);
   const [busy, setBusy] = useState(false);
-  // Новую карточку заводят с пустыми полями — подробности видно сразу.
-  // У существующей их прячем: открывают её обычно ради места или статуса.
-  const [more, setMore] = useState(!initial.id);
+  const [more, setMore] = useState(false);
   const set = (k: keyof AssetForm, v: string) => setForm((f) => ({ ...f, [k]: v }));
-  const valid = form.name.trim() && form.location.trim() && form.responsible_person.trim();
+  const valid = !!form.name.trim();
 
-  /**
-   * Место выбирается из справочника, а не набирается руками: по «Кухня» и
-   * «кухня » фильтр давал разные списки, а обход по месту — разные наборы.
-   * Текстовое поле остаётся у карточек, заведённых до справочника, и у тех,
-   * что пришли из iiko со своим написанием.
-   */
-  function pickPlace(id: string) {
-    const place = locations.find((l) => l.id === id);
-    setForm((f) => ({ ...f, location_id: id, location: place ? place.name : f.location }));
-  }
+  const num = (v: string) => { const n = Number(v.replace(/[\s\u00a0]/g, '').replace(',', '.')); return v.trim() && Number.isFinite(n) ? n : null; };
+  const price = num(form.unit_price);
+  const qty = num(form.quantity);
+  const autoTotal = price !== null && qty !== null ? Math.round(price * qty * 100) / 100 : null;
 
-  const unknownPlace = !form.location_id && form.location.trim();
+  useEffect(() => {
+    if (autoTotal !== null) setForm((f) => (f.initial_cost === String(autoTotal) ? f : { ...f, initial_cost: String(autoTotal) }));
+  }, [autoTotal]);
+
+  const allCats = Array.from(new Set([...categories, ...CATEGORIES])).filter(Boolean);
+  const allPlaces = Array.from(new Set([...places, ...locations.map((l) => l.name)])).filter(Boolean);
 
   return (
     <Overlay onClose={onClose}>
-      <div className="card__title"><span className="card__title-text">{form.id ? '✎ Редактировать' : '➕ Новое основное средство'}</span></div>
+      <div className="card__title"><span className="card__title-text">{form.id ? '✎ Редактировать позицию' : '➕ Новая позиция'}</span></div>
+
+      <div className="grid grid--2">
+        <div className="field">
+          <label className="field__label">Категория</label>
+          <input className="input" list="asset-cats" value={form.category} onChange={(e) => set('category', e.target.value)} placeholder="Например, Стеллажи и полки" />
+          <datalist id="asset-cats">{allCats.map((c) => <option key={c} value={c} />)}</datalist>
+        </div>
+        <div className="field">
+          <label className="field__label">Название *</label>
+          <input className="input" value={form.name} onChange={(e) => set('name', e.target.value)} />
+        </div>
+        <div className="field">
+          <label className="field__label">Размер</label>
+          <input className="input" value={form.size} onChange={(e) => set('size', e.target.value)} placeholder="120 × 60, высота 85" />
+        </div>
+        <div className="field">
+          <label className="field__label">Кол-во</label>
+          <input type="number" min={0} className="input input--number" value={form.quantity} onChange={(e) => set('quantity', e.target.value)} />
+        </div>
+        <div className="field">
+          <label className="field__label">Цена за 1 шт</label>
+          <input inputMode="decimal" className="input input--number" value={form.unit_price} onChange={(e) => set('unit_price', e.target.value)} placeholder="без цены" />
+        </div>
+        <div className="field">
+          <label className="field__label">Сумма</label>
+          <input
+            inputMode="decimal"
+            className="input input--number"
+            value={form.initial_cost}
+            readOnly={autoTotal !== null}
+            onChange={(e) => set('initial_cost', e.target.value)}
+            placeholder="без цены"
+          />
+          {autoTotal !== null && <div className="field__hint">Кол-во × цена</div>}
+        </div>
+      </div>
 
       <div className="field">
-        <label className="field__label">Наименование *</label>
-        <input className="input" value={form.name} onChange={(e) => set('name', e.target.value)} />
+        <label className="field__label">Где стоит</label>
+        <input className="input" list="asset-places" value={form.location} onChange={(e) => set('location', e.target.value)} placeholder="Первый этаж, Кухня" />
+        <datalist id="asset-places">{allPlaces.map((c) => <option key={c} value={c} />)}</datalist>
+        <div className="field__hint">Несколько помещений — через «;», количество в скобках: «Первый этаж, Бар (2); Подвал, зал (1)».</div>
       </div>
 
       <div className="grid grid--2">
         <div className="field">
-          <label className="field__label">Место эксплуатации *</label>
-          {locations.length > 0 ? (
-            <>
-              <select className="select" value={form.location_id} onChange={(e) => pickPlace(e.target.value)}>
-                <option value="">— выберите место —</option>
-                {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </select>
-              {unknownPlace && (
-                <div className="field__hint">
-                  Сейчас записано «{form.location}» — этого места нет в справочнике. Выберите из списка.
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <input className="input" value={form.location} onChange={(e) => set('location', e.target.value)} placeholder="Кухня / Зал / Бар" />
-              <div className="field__hint">Места не заведены — добавьте их кнопкой «📍 Места», тогда здесь будет список.</div>
-            </>
-          )}
+          <label className="field__label">Номера на плане</label>
+          <input className="input" value={form.plan_numbers} onChange={(e) => set('plan_numbers', e.target.value)} placeholder="289, 290 или С3" />
         </div>
         <div className="field">
-          <label className="field__label">МОЛ (ответственный) *</label>
-          <input className="input" value={form.responsible_person} onChange={(e) => set('responsible_person', e.target.value)} />
+          <label className="field__label">Статус</label>
+          <select className="select" value={form.status} onChange={(e) => set('status', e.target.value)}>
+            {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+          </select>
         </div>
       </div>
 
       <div className="field">
-        <label className="field__label">Статус</label>
-        <select className="select" value={form.status} onChange={(e) => set('status', e.target.value)}>
-          {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-        </select>
+        <label className="field__label">Примечание</label>
+        <textarea className="textarea" rows={2} value={form.notes} onChange={(e) => set('notes', e.target.value)} />
       </div>
 
       <button type="button" className="btn btn--sm" onClick={() => setMore((v) => !v)}>
-        {more ? '▲ Скрыть подробности' : '▼ Подробности: номер, стоимость, дата'}
+        {more ? '▲ Скрыть подробности' : '▼ Подробности: номер, МОЛ, место для обхода, дата'}
       </button>
 
       {more && (
-        <>
-          <div className="grid grid--2">
-            <div className="field">
-              <label className="field__label">Инвентарный №</label>
-              <input className="input" value={form.inv_number} onChange={(e) => set('inv_number', e.target.value)} placeholder="сгенерируется автоматически" />
-            </div>
-            <div className="field">
-              <label className="field__label">Категория</label>
-              <select className="select" value={form.category} onChange={(e) => set('category', e.target.value)}>
-                {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </div>
-            <div className="field">
-              <label className="field__label">Количество</label>
-              <input type="number" className="input input--number" value={form.quantity} onChange={(e) => set('quantity', e.target.value)} />
-            </div>
-            <div className="field">
-              <label className="field__label">Первоначальная стоимость</label>
-              <input type="number" className="input input--number" value={form.initial_cost} onChange={(e) => set('initial_cost', e.target.value)} />
-            </div>
-            <div className="field">
-              <label className="field__label">Дата прихода</label>
-              <input type="date" className="input" value={form.commissioning_date} onChange={(e) => set('commissioning_date', e.target.value)} />
-            </div>
-            <div className="field">
-              <label className="field__label">Серийный номер / код</label>
-              <input className="input" value={form.serial_number} onChange={(e) => set('serial_number', e.target.value)} />
-            </div>
+        <div className="grid grid--2">
+          <div className="field">
+            <label className="field__label">Инвентарный №</label>
+            <input className="input" value={form.inv_number} onChange={(e) => set('inv_number', e.target.value)} placeholder="сгенерируется автоматически" />
           </div>
           <div className="field">
-            <label className="field__label">Примечание</label>
-            <textarea className="textarea" rows={2} value={form.notes} onChange={(e) => set('notes', e.target.value)} />
+            <label className="field__label">МОЛ (ответственный)</label>
+            <input className="input" value={form.responsible_person} onChange={(e) => set('responsible_person', e.target.value)} />
           </div>
-        </>
+          {locations.length > 0 && (
+            <div className="field">
+              <label className="field__label">Место для обхода</label>
+              <select className="select" value={form.location_id} onChange={(e) => set('location_id', e.target.value)}>
+                <option value="">— не выбрано —</option>
+                {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </select>
+            </div>
+          )}
+          <div className="field">
+            <label className="field__label">Дата прихода</label>
+            <input type="date" className="input" value={form.commissioning_date} onChange={(e) => set('commissioning_date', e.target.value)} />
+          </div>
+          <div className="field">
+            <label className="field__label">Серийный номер / код</label>
+            <input className="input" value={form.serial_number} onChange={(e) => set('serial_number', e.target.value)} />
+          </div>
+        </div>
       )}
 
       <div className="modal-foot">

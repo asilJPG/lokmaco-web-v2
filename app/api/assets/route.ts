@@ -16,6 +16,14 @@ async function logAssetAction(actionType: string, documentNumber: string, detail
   });
 }
 
+/** Пустое поле цены — «без цены» (NULL), а не ноль. */
+function moneyOrNull(v: unknown): string | null {
+  const s = String(v ?? '').replace(/[\s\u00a0]/g, '').replace(',', '.');
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 ? String(n) : null;
+}
+
 export async function GET(req: Request) {
   const session = await requireSession();
   if (!CAN_EDIT.includes(session.role.split(':')[0])) {
@@ -67,8 +75,10 @@ export async function POST(req: Request) {
   }
 
   const b = await req.json();
-  if (!b.name || !b.location || !b.responsible_person) {
-    return Response.json({ error: 'Укажите наименование, место эксплуатации и МОЛ' }, { status: 400 });
+  // Место и МОЛ необязательны: в «Списке оборудования с планом» у части
+  // позиций место ещё не определено, а МОЛ не указан ни у одной.
+  if (!b.name || !String(b.name).trim()) {
+    return Response.json({ error: 'Укажите наименование' }, { status: 400 });
   }
 
   // Инвентарный номер можно не вводить — соберём сами.
@@ -91,11 +101,14 @@ export async function POST(req: Request) {
     invNumber,
     name: String(b.name).trim(),
     category: b.category || 'Оборудование',
-    location: String(b.location).trim(),
-    responsiblePerson: String(b.responsible_person).trim(),
+    location: String(b.location || '').trim(),
+    responsiblePerson: String(b.responsible_person || '').trim(),
     quantity: parseInt(b.quantity) || 1,
-    initialCost: String(parseFloat(b.initial_cost) || 0),
-    commissioningDate: b.commissioning_date || new Date().toISOString().split('T')[0],
+    initialCost: moneyOrNull(b.initial_cost),
+    unitPrice: moneyOrNull(b.unit_price),
+    size: String(b.size || '').trim(),
+    planNumbers: String(b.plan_numbers || '').trim(),
+    commissioningDate: b.commissioning_date || null,
     status: b.status || 'in_use',
     serialNumber: b.serial_number ? String(b.serial_number).trim() : '',
     notes: b.notes ? String(b.notes).trim() : '',
@@ -175,7 +188,10 @@ export async function PUT(req: Request) {
   if (b.location !== undefined) patch.location = String(b.location).trim();
   if (b.responsible_person !== undefined) patch.responsiblePerson = String(b.responsible_person).trim();
   if (b.quantity !== undefined) patch.quantity = parseInt(b.quantity) || 1;
-  if (b.initial_cost !== undefined) patch.initialCost = String(parseFloat(b.initial_cost) || 0);
+  if (b.initial_cost !== undefined) patch.initialCost = moneyOrNull(b.initial_cost);
+  if (b.unit_price !== undefined) patch.unitPrice = moneyOrNull(b.unit_price);
+  if (b.size !== undefined) patch.size = String(b.size || '').trim();
+  if (b.plan_numbers !== undefined) patch.planNumbers = String(b.plan_numbers || '').trim();
   if (b.commissioning_date !== undefined) patch.commissioningDate = b.commissioning_date || null;
   if (b.status !== undefined) patch.status = b.status;
   if (b.serial_number !== undefined) patch.serialNumber = String(b.serial_number || '').trim();

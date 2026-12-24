@@ -67,7 +67,8 @@ export async function POST(req: Request) {
   await db.update(schema.assets).set({
     invNumber: unitInvNumber(base, 1, n),
     quantity: 1,
-    initialCost: String(per),
+    // «Без цены» остаётся без цены и у экземпляров — не превращаем в ноль.
+    initialCost: asset.initialCost === null ? null : String(per),
     notes: note(1),
     updatedAt: new Date(),
   }).where(eq(schema.assets.id, id));
@@ -83,13 +84,16 @@ export async function POST(req: Request) {
       locationId: asset.locationId,
       responsiblePerson: asset.responsiblePerson || '',
       quantity: 1,
-      initialCost: String(i === n ? lastCost : per),
+      initialCost: asset.initialCost === null ? null : String(i === n ? lastCost : per),
       commissioningDate: asset.commissioningDate,
       status: asset.status || 'in_use',
       serialNumber: asset.serialNumber || '',
       notes: note(i),
       photoUrl: asset.photoUrl || '',
       source: asset.source,
+      size: asset.size,
+      planNumbers: asset.planNumbers,
+      unitPrice: asset.unitPrice,
     };
   });
 
@@ -155,13 +159,16 @@ async function addToBatch(
       locationId: asset.locationId,
       responsiblePerson: asset.responsiblePerson || '',
       quantity: 1,
-      initialCost: String(i === total ? lastCost : per),
+      initialCost: asset.initialCost === null ? null : String(i === total ? lastCost : per),
       commissioningDate: asset.commissioningDate,
       status: asset.status || 'in_use',
       serialNumber: asset.serialNumber || '',
       notes: `Экземпляр ${i} из ${total}. Дописан к партии ${base}.`,
       photoUrl: asset.photoUrl || '',
       source: asset.source,
+      size: asset.size,
+      planNumbers: asset.planNumbers,
+      unitPrice: asset.unitPrice,
     };
   });
 
@@ -172,7 +179,7 @@ async function addToBatch(
   for (const a of all) {
     const i = unitSuffix(a.invNumber) ?? 0;
     await db.update(schema.assets)
-      .set({ initialCost: String(i === total ? lastCost : per), updatedAt: new Date() })
+      .set({ initialCost: a.initialCost === null ? null : String(i === total ? lastCost : per), updatedAt: new Date() })
       .where(eq(schema.assets.id, a.id));
   }
 

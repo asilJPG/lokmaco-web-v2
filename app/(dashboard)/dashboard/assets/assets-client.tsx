@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Asset, AssetLocation, AssetTag } from '@/db/schema';
 import { AssetFormModal, QrStickerModal, STATUS, emptyForm, toForm, type AssetForm } from './asset-modals';
 import { InventoryScanModal } from './inventory-scan';
@@ -9,14 +9,13 @@ import { AuditsModal } from './audits-modal';
 import { ActModal, type Act } from './act-modal';
 import { LocationsModal } from './locations-modal';
 import { BatchCostModal } from './batch-cost-modal';
-import { FloorPlanView } from './floor-plan';
-import { baseInvNumber, unitLabel } from '@/lib/inv-number';
-import { SortTh, useSort } from '@/components/sortable';
+import { EquipmentTable } from './equipment-table';
+import { PlanView, type PlanViewHandle } from './plan-view';
+import { Plan3D, type Plan3DHandle } from './plan-3d';
+import { baseInvNumber } from '@/lib/inv-number';
+import { AT_TABLES, roomsOf } from '@/lib/equipment/csv';
 
 const money = (n: number) => Math.round(n).toLocaleString('ru-RU');
-/** МОЛ без дефолтной подписи: она стоит почти у всех и ничего не сообщает. */
-const mol = (a: Asset) => (a.responsiblePerson && a.responsiblePerson !== 'Материально-ответственное лицо' ? a.responsiblePerson : '');
-const placeOf = (a: Asset, ls: AssetLocation[]) => (a.locationId && ls.find((l) => l.id === a.locationId)?.name) || a.location || '';
 const day = (v: string | Date | null | undefined) => (v ? new Date(v).toLocaleDateString('ru-RU') : null);
 
 /** Вид оборудования: одна номенклатура iiko и все её экземпляры. */
@@ -28,6 +27,8 @@ type Kind = {
   head: Asset;
   tagged: number;
   cost: number;
+  /** Ни у одного экземпляра нет цены — показываем «без цены», а не 0. */
+  noPrice: boolean;
   lastDay: string | null;
   scannedLast: number;
 };
@@ -93,6 +94,30 @@ export function AssetsClient() {
   const [sheet, setSheet] = useState<'tags' | 'audits' | 'places' | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [splitting, setSplitting] = useState(false);
+  /** Номер, который надо показать на плане после переключения на «Карту». */
+  const [planTarget, setPlanTarget] = useState<string | null>(null);
+  const planRef = useRef<PlanViewHandle>(null);
+  const plan3dRef = useRef<Plan3DHandle>(null);
+  /** «Карта»: плоский план или 3D. Запоминается, как и сам вид. */
+  const [mapMode, setMapMode] = useState<'2d' | '3d'>('2d');
+  useEffect(() => {
+    try { if (localStorage.getItem('lokmaco_assets_map') === '3d') setMapMode('3d'); } catch { /* не критично */ }
+  }, []);
+  function switchMap(m: '2d' | '3d') {
+    setMapMode(m);
+    try { localStorage.setItem('lokmaco_assets_map', m); } catch { /* не критично */ }
+  }
+  function planDone(found: boolean) {
+    if (!found && planTarget) setMsg({ ok: false, text: `Номера «${planTarget}» на плане нет` });
+    setPlanTarget(null);
+  }
+  function showOnPlan(label: string) {
+    setMsg(null);
+    const active = mapMode === '3d' ? plan3dRef.current : planRef.current;
+    if (view === 'map' && active?.focus(label)) return;
+    setPlanTarget(label);
+    switchView('map');
+  }
 
   async function load() {
     try {
@@ -124,7 +149,7 @@ export function AssetsClient() {
       if (!showArchived && a.status === 'archived') return false;
       if (place !== 'all' && a.locationId !== place) return false;
       if (!q) return true;
-      return [a.name, a.invNumber, a.serialNumber, tagByAsset.get(a.id)]
+      return [a.name, a.invNumber, a.serialNumber, tagByAsset.get(a.id), a.category, a.size, a.location, a.planNumbers, a.notes]
         .some((v) => (v || '').toLowerCase().includes(q));
     });
   }, [assets, search, place, showArchived, tagByAsset]);
@@ -153,6 +178,7 @@ export function AssetsClient() {
         head: units[0],
         tagged: units.filter((u) => tagByAsset.has(u.id)).length,
         cost: units.reduce((s, u) => s + (Number(u.initialCost) || 0), 0),
+        noPrice: units.every((u) => u.initialCost === null || u.initialCost === ''),
         lastDay,
         scannedLast: lastDay
           ? units.filter((u) => u.lastInventoriedAt && new Date(u.lastInventoriedAt).toISOString().slice(0, 10) === lastDay).length
@@ -160,41 +186,6 @@ export function AssetsClient() {
       };
     }).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   }, [visible, tagByAsset]);
-
-  /** Плоский список экземпляров для табличного вида. */
-  type Col = 'inv' | 'name' | 'place' | 'tag' | 'cost' | 'seen';
-  /**
-   * Таблица тоже идёт по видам, а не по экземплярам.
-   *
-   * Сорок три одинаковых стула сорока тремя строками — это не таблица, а
-   * простыня: пролистать её, чтобы дойти до следующего предмета, нельзя.
-   * Партия сворачивается в одну строку «Стул белый · 43 шт», а экземпляры
-   * раскрываются по клику — там, где действительно нужно знать, какой именно.
-   */
-  const table = useSort<Kind, Col>(kinds, 'name', (k, key) => {
-    switch (key) {
-      case 'inv': return k.base || '';
-      case 'place': return placeOf(k.head, locations);
-      case 'tag': return k.tagged;
-      case 'cost': return k.cost;
-      case 'seen': return k.lastDay ? new Date(k.lastDay).getTime() : 0;
-      default: return k.name || '';
-    }
-  });
-  /** Какие партии раскрыты в таблице. Можно держать открытыми сразу несколько. */
-  const [openRows, setOpenRows] = useState<Set<string>>(new Set());
-  function toggleRow(key: string) {
-    setOpenRows((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
-    });
-  }
-  /** Место у партии одно на всех — если нет, так и пишем. */
-  function placeOfKind(k: Kind): string {
-    const all = new Set(k.units.map((u) => placeOf(u, locations) || '—'));
-    return all.size === 1 ? [...all][0] : `разные (${all.size})`;
-  }
 
   const live = assets.filter((a) => a.status !== 'archived');
   const taggedTotal = live.filter((a) => tagByAsset.has(a.id)).length;
@@ -351,12 +342,13 @@ export function AssetsClient() {
   }
 
   function exportCsv() {
-    const rows: string[][] = [['Инв. №', 'Наклейка', 'Наименование', 'Место', 'Стоимость', 'Статус', 'Последний обход']];
-    for (const a of visible) {
+    const out = (v: string | null | undefined) => (v === null || v === undefined ? '' : String(Number(v)));
+    const rows: string[][] = [['Категория', 'Название', 'Размер', 'Кол-во', 'Цена за 1 шт', 'Сумма', 'Где стоит', 'Номера на плане', 'Примечание', 'Инв. №', 'Наклейка']];
+    const list = [...visible].sort((x, y) => (x.sortOrder ?? 1e9) - (y.sortOrder ?? 1e9));
+    for (const a of list) {
       rows.push([
-        a.invNumber || '', tagByAsset.get(a.id) || '', a.name || '',
-        (a.locationId && locations.find((l) => l.id === a.locationId)?.name) || '',
-        String(a.initialCost ?? ''), a.status || '', day(a.lastInventoriedAt) || '',
+        a.category || '', a.name || '', a.size || '', String(a.quantity ?? ''), out(a.unitPrice), out(a.initialCost),
+        a.location || '', a.planNumbers || '', a.notes || '', a.invNumber || '', tagByAsset.get(a.id) || '',
       ]);
     }
     const esc = (v: string) => (/[";\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
@@ -434,7 +426,7 @@ export function AssetsClient() {
       <div className="asset-search">
         <input
           className="input"
-          placeholder="Название, инв. номер, наклейка…"
+          placeholder="Название, категория, место, номер на плане…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -477,168 +469,30 @@ export function AssetsClient() {
       </div>
 
       {view === 'map' ? (
-        <FloorPlanView
-          assets={assets}
-          tags={tags}
-          locations={locations}
-          onRefresh={load}
-          onEditAsset={(a) => setEditing(toForm(a))}
-          onOpenSticker={(a) => setQrAsset(a)}
-        />
-      ) : view === 'table' ? (
-        /* ⚠️ Экселем это выглядит намеренно: строка на экземпляр, тонкая сетка,
-           номера строк слева, липкая шапка и первая колонка. С такой таблицы
-           сверяют и выгружают, а не «просматривают» — поэтому здесь нет
-           группировки по видам, которая есть в карточках. */
-        <div className="card xls-card" style={{ padding: 0 }}>
-          <div className="xls-wrap">
-            <table className="xls">
-              <thead>
-                <tr>
-                  <th className="xls__rownum" />
-                  <SortTh label="Инв. №" col="inv" sort={table.sort} onSort={table.toggle} className="col-inv" />
-                  <SortTh label="Наименование" col="name" sort={table.sort} onSort={table.toggle} />
-                  <SortTh label="Место" col="place" sort={table.sort} onSort={table.toggle} className="col-place" />
-                  <SortTh label="Наклейка" col="tag" sort={table.sort} onSort={table.toggle} />
-                  <SortTh label="Стоимость" col="cost" sort={table.sort} onSort={table.toggle} align="right" className="col-cost" />
-                  <SortTh label="Обход" col="seen" sort={table.sort} onSort={table.toggle} className="col-seen" />
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {table.sorted.map((k, i) => {
-                  const many = k.units.length > 1;
-                  const expanded = openRows.has(k.key);
-                  const head = k.head;
-                  const tag = tagByAsset.get(head.id);
-                  const st = STATUS[head.status || 'in_use'] || STATUS.in_use;
-                  return (
-                    <Fragment key={k.key}>
-                      <tr className={many ? 'xls__group' : undefined}>
-                        <td className="xls__rownum">{i + 1}</td>
-                        <td className="xls__mono col-inv">{many ? k.base : head.invNumber}</td>
-                        {/* Наименование забирает к себе всё, что прячется на узком
-                            экране: номер, место и МОЛ уходят второй строкой, а не
-                            пропадают совсем. */}
-                        <td className="xls__name">
-                          {many ? (
-                            <button type="button" className="xls__toggle" onClick={() => toggleRow(k.key)}>
-                              <span className="xls__chev">{expanded ? '▾' : '▸'}</span>
-                              <span>{k.name}</span>
-                              <span className="xls__count">{k.units.length} шт</span>
-                            </button>
-                          ) : (
-                            <span>
-                              {/* Статус отдельной колонкой был мёртвым грузом: у всех
-                                  позиций он «в эксплуатации». Точка появляется, только
-                                  когда статус другой. */}
-                              {head.status !== 'in_use' && <b style={{ color: st.color }} title={st.label}>● </b>}
-                              {head.name}
-                            </span>
-                          )}
-                          <span className="xls__sub">
-                            <span className="only-narrow">{many ? k.base : head.invNumber} · {placeOfKind(k)}</span>
-                            {!many && mol(head) && <span className="only-narrow"> · </span>}
-                            {!many && mol(head) && <span>{mol(head)}</span>}
-                            {/* На телефоне стоимость тоже переезжает сюда: колонкой
-                                она не помещалась, а цифра нужна. */}
-                            <span className="only-xs"> · {money(k.cost)} сум</span>
-                          </span>
-                        </td>
-                        <td className="col-place">
-                          {placeOfKind(k)}
-                          {!many && mol(head) && <div className="xls__sub">{mol(head)}</div>}
-                        </td>
-                        {/* У партии в этой колонке готовность к обходу, а не код:
-                            двадцать кодов в ячейку не влезут, а «17 из 20» — ответ
-                            на единственный вопрос, который здесь задают. */}
-                        <td className={`xls__mono ${many ? (k.tagged === k.units.length ? '' : 'xls__warn') : (tag ? '' : 'xls__warn')}`}>
-                          {many ? `${k.tagged} из ${k.units.length}` : (tag || 'нет')}
-                        </td>
-                        <td className="xls__num col-cost">{money(k.cost)}</td>
-                        <td className="xls__mono col-seen">{k.lastDay ? day(k.lastDay) : '—'}</td>
-                        <td className="xls__acts">
-                          {many ? (
-                            <>
-                              {/* Общая стоимость партии — правится в один клик,
-                                  форма перезаписывает всех экземпляров. */}
-                              <button type="button" className="btn btn--sm btn--icon" title="Стоимость всей партии" onClick={() => setBatchCost(k.units)}>💰</button>
-                              <button type="button" className="btn btn--sm btn--icon" title="Показать экземпляры" onClick={() => toggleRow(k.key)}>
-                                {expanded ? '▾' : '▸'}
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              {/* ⚠️ На телефоне в ячейке помещается ровно одна
-                                  кнопка, поэтому там остаётся только «⋯», а
-                                  «Наклеить QR» стоит первым пунктом шторки. */}
-                              {!tag && (
-                                <button type="button" className="btn btn--sm btn--icon btn--primary col-phone" title="Наклеить QR" onClick={() => { setBindUnit(head); setScanMode('bind'); }}>📷</button>
-                              )}
-                              {/* Широкий экран — кнопки в строке; узкий — «⋯» со
-                                  всем тем же набором. Пропадать ничего не должно. */}
-                              <button type="button" className="btn btn--sm btn--icon col-wide" title="Стикер" onClick={() => setQrAsset(head)}>🏷</button>
-                              <button type="button" className="btn btn--sm btn--icon col-wide" title="Изменить" onClick={() => setEditing(toForm(head))}>✎</button>
-                              <button type="button" className="btn btn--sm btn--icon btn--danger col-wide" title="Удалить" onClick={() => remove(head)}>✕</button>
-                              <button type="button" className="btn btn--sm btn--icon xls__more" title="Ещё" onClick={() => setRowMenu(head)}>⋯</button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-
-                      {many && expanded && k.units.map((u) => {
-                        const utag = tagByAsset.get(u.id);
-                        return (
-                          <tr key={u.id} className="xls__unit">
-                            <td className="xls__rownum" />
-                            <td className="xls__mono col-inv">{u.invNumber}</td>
-                            <td className="xls__name">
-                              <span className="xls__dim">└ {unitLabel(u, assets) || u.invNumber}</span>
-                              <span className="xls__sub">
-                                <span className="only-narrow">{u.invNumber} · {placeOf(u, locations) || '—'}</span>
-                                <span className="only-xs"> · {money(Number(u.initialCost) || 0)} сум</span>
-                              </span>
-                            </td>
-                            <td className="col-place">{placeOf(u, locations) || '—'}</td>
-                            <td className={`xls__mono ${utag ? '' : 'xls__warn'}`}>{utag || 'нет'}</td>
-                            <td className="xls__num col-cost">{money(Number(u.initialCost) || 0)}</td>
-                            <td className="xls__mono col-seen">{day(u.lastInventoriedAt) || '—'}</td>
-                            <td className="xls__acts">
-                              {!utag && (
-                                <button type="button" className="btn btn--sm btn--icon btn--primary col-phone" title="Наклеить QR" onClick={() => { setBindUnit(u); setScanMode('bind'); }}>📷</button>
-                              )}
-                              <button type="button" className="btn btn--sm btn--icon col-wide" title="Стикер" onClick={() => setQrAsset(u)}>🏷</button>
-                              <button type="button" className="btn btn--sm btn--icon col-wide" title="Изменить" onClick={() => setEditing(toForm(u))}>✎</button>
-                              <button type="button" className="btn btn--sm btn--icon btn--danger col-wide" title="Удалить" onClick={() => remove(u)}>✕</button>
-                              <button type="button" className="btn btn--sm btn--icon xls__more" title="Ещё" onClick={() => setRowMenu(u)}>⋯</button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </Fragment>
-                  );
-                })}
-                {table.sorted.length === 0 && (
-                  <tr><td colSpan={8}><div className="empty-state">Ничего не найдено</div></td></tr>
-                )}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td className="xls__rownum" />
-                  <td className="col-inv" />
-                  <td>
-                    Видов: {table.sorted.length} · единиц: {table.sorted.reduce((n, k) => n + k.units.length, 0)}
-                  </td>
-                  <td className="col-place" />
-                  <td />
-                  <td className="xls__num col-cost">{money(table.sorted.reduce((s2, k) => s2 + k.cost, 0))}</td>
-                  <td className="col-seen" />
-                  <td />
-                </tr>
-              </tfoot>
-            </table>
+        <div className="grid">
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button type="button" className={`btn btn--sm ${mapMode === '2d' ? 'btn--primary' : ''}`} onClick={() => switchMap('2d')}>2D план</button>
+            <button type="button" className={`btn btn--sm ${mapMode === '3d' ? 'btn--primary' : ''}`} onClick={() => switchMap('3d')}>3D</button>
           </div>
+          {mapMode === '3d' ? (
+            <Plan3D
+              ref={plan3dRef}
+              rows={assets.filter((a) => a.status !== 'archived')}
+              pending={planTarget}
+              onPendingDone={planDone}
+              onShowInTable={(label) => { setSearch(label); switchView('table'); }}
+            />
+          ) : (
+            <PlanView ref={planRef} pending={planTarget} onPendingDone={planDone} />
+          )}
         </div>
+      ) : view === 'table' ? (
+        <EquipmentTable
+          rows={visible}
+          onEdit={(a) => setEditing(toForm(a))}
+          onDelete={remove}
+          onShowOnPlan={showOnPlan}
+        />
       ) : kinds.length === 0 ? (
         <div className="card"><div className="empty-state" style={{ padding: 40 }}>Ничего не найдено</div></div>
       ) : (
@@ -674,7 +528,8 @@ export function AssetsClient() {
                       <span style={{ color: k.tagged === k.units.length ? 'var(--success)' : 'var(--warning)' }}>
                         наклейки {k.tagged} из {k.units.length}
                       </span>
-                      <span>{money(k.cost)}</span>
+                      <span>{k.noPrice ? 'без цены' : money(k.cost)}</span>
+                      {k.head.planNumbers && <span>📍 {k.head.planNumbers}</span>}
                       <span style={{ color: st.color }}>{st.label}</span>
                     </div>
                   </div>
@@ -743,7 +598,16 @@ export function AssetsClient() {
           onDelete={async () => { const a = rowMenu; setRowMenu(null); await remove(a); }}
         />
       )}
-      {editing && <AssetFormModal initial={editing} locations={locations} onSave={save} onClose={() => setEditing(null)} />}
+      {editing && (
+        <AssetFormModal
+          initial={editing}
+          locations={locations}
+          categories={Array.from(new Set(assets.map((a) => a.category || '').filter(Boolean)))}
+          places={Array.from(new Set(assets.flatMap((a) => roomsOf(a.location)))).filter((p) => p !== AT_TABLES)}
+          onSave={save}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {qrAsset && <QrStickerModal asset={qrAsset} onClose={() => setQrAsset(null)} />}
       {sheet === 'audits' && <AuditsModal locations={locations} onClose={() => setSheet(null)} onOpenAct={(a) => setAct(a)} />}
       {act && (

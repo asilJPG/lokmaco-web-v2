@@ -134,6 +134,16 @@ export const assets = pgTable('assets', {
    * определению, и без признака оно уезжало бы в архив на первой же сверке.
    */
   source: text('source').notNull().default('iiko'),
+  /**
+   * Поля из «Списка оборудования с планом» (24.12.2026). `initial_cost` — сумма
+   * строки, `unit_price` — цена за штуку. Пустая цена — NULL («без цены»), не 0.
+   * `plan_numbers` — метки на интерактивном плане: «289, 290», «С3», «V40».
+   */
+  size: text('size').notNull().default(''),
+  unitPrice: numeric('unit_price'),
+  planNumbers: text('plan_numbers').notNull().default(''),
+  /** Порядок строк как в исходном списке. */
+  sortOrder: integer('sort_order'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
 }, (t) => ({
